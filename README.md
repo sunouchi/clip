@@ -12,10 +12,18 @@ Press the toolbar button and the whole page, including everything below the fold
 
 | | Mac | Windows, Linux |
 | --- | --- | --- |
-| Capture the full page | Toolbar button, or `Command+Shift+1` | Toolbar button, or `Ctrl+Shift+1` |
+| Capture the full page (or what you chose in the options) | Toolbar button, or `Command+Shift+1` | Toolbar button, or `Ctrl+Shift+1` |
 | Capture the visible area | `Command+Shift+2` | `Ctrl+Shift+2` |
+| Capture the full page, whatever the button does | No key at first | No key at first |
 
-Both are also in the menu you get by right-clicking the toolbar button. Press `Esc` to cancel a capture. `Command+Shift+3` and `Command+Shift+4` are kept free for functions to come.
+Every way of capturing is also in the menu you get by right-clicking the toolbar button. Press `Esc` to cancel a capture. `Command+Shift+3` and `Command+Shift+4` are kept free for functions to come.
+
+### Options
+
+Right-click the toolbar button and choose **Options**.
+
+- **When you click the toolbar button**: the full page or the visible area. `Command+Shift+1` (`Ctrl+Shift+1`) does the same as the button. At first, it is the full page to the clipboard.
+- **Shortcuts** are listed there. Chrome keeps the shortcuts of all extensions in one place, so **Change shortcuts…** takes you to `chrome://extensions/shortcuts`.
 
 - **A flash and a green check mark** mean the image is on the clipboard.
 - **A red exclamation mark** means the capture failed, with the reason next to it. On pages that Chrome does not let extensions touch, there is only the mark on the toolbar button; hover over it to read why.
@@ -75,8 +83,9 @@ On a made-up page with text, cards, buttons and noisy pictures (22 screens, 15 o
 | `clipboardWrite` | Putting the image on the clipboard |
 | `contextMenus` | The menu on the toolbar button |
 | `tabCapture`, `offscreen` | Filming that tab, without sound, while a long page is captured. Chrome may mark the tab as being captured for those few seconds |
+| `storage` | Remembering what the toolbar button does |
 
-Nothing is recorded: video frames go straight into the image. It makes no network requests, stores nothing and collects nothing. The image goes to your clipboard and nowhere else.
+Nothing is recorded: video frames go straight into the image. It makes no network requests and collects nothing. The only thing it stores is your choice for the toolbar button, in this browser only (not synced). The image goes to your clipboard and nowhere else.
 
 ## What it does not do yet
 
@@ -88,7 +97,7 @@ Nothing is recorded: video frames go straight into the image. It makes no networ
 - **Pages that scroll sideways.** Only the part as wide as the window is captured.
 - **Backgrounds fixed to the window** (`background-attachment: fixed`) repeat on every screen.
 
-Planned next: saving to a file (PNG or JPEG), and an options page.
+Planned next: saving to a file (PNG or JPEG), which will then be a choice for the toolbar button, too.
 
 ## Development
 
@@ -124,10 +133,18 @@ Screenshots can contain private information. Samples and test data in this repos
 
 | | Mac | Windows・Linux |
 | --- | --- | --- |
-| ページ全体を撮る | ツールバーのボタン、または `Command+Shift+1` | ツールバーのボタン、または `Ctrl+Shift+1` |
+| ページ全体を撮る（設定で選んだ撮り方） | ツールバーのボタン、または `Command+Shift+1` | ツールバーのボタン、または `Ctrl+Shift+1` |
 | 表示中の範囲だけを撮る | `Command+Shift+2` | `Ctrl+Shift+2` |
+| ボタンの設定に関係なく、ページ全体を撮る | 最初はキーなし | 最初はキーなし |
 
-どちらも、ツールバーのボタンを右クリックしたメニューにもあります。撮っている途中でやめるには、`Esc` を押します。`Command+Shift+3` と `Command+Shift+4` は、これから作る機能のために空けてあります。
+すべての撮り方が、ツールバーのボタンを右クリックしたメニューにもあります。撮っている途中でやめるには、`Esc` を押します。`Command+Shift+3` と `Command+Shift+4` は、これから作る機能のために空けてあります。
+
+#### 設定
+
+ツールバーのボタンを右クリックし、**オプション**を選びます。
+
+- **ツールバーのボタンを押したとき**の撮り方を、ページ全体か表示中の範囲から選べます。`Command+Shift+1`（`Ctrl+Shift+1`）も、ボタンと同じ撮り方になります。最初は、ページ全体をクリップボードへ、です。
+- **ショートカットキー**の一覧も出ます。ショートカットキーは、Chrome がすべての拡張機能の分をまとめて持っているので、**Change shortcuts…** から `chrome://extensions/shortcuts` を開いて変えます。
 
 - **画面が光り、緑のチェックが出たら**、画像がクリップボードに入っています。
 - **赤い「!」が出たら**、失敗です。理由が横に出ます。拡張機能が触れないページでは、ツールバーのボタンにだけ「!」が出ます。ボタンにカーソルを載せると、理由が読めます。
@@ -187,8 +204,9 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 | `clipboardWrite` | 画像をクリップボードに入れる |
 | `contextMenus` | ツールバーのボタンのメニュー |
 | `tabCapture`・`offscreen` | 長いページを撮る間、そのタブを動画として取り込む（音は取らない）。その数秒間、Chrome がタブに取り込み中の印を付けることがある |
+| `storage` | ツールバーのボタンの撮り方を覚えておく |
 
-録画はしません。動画のフレームは、そのまま画像になります。通信は一切しません。何も保存せず、何も集めません。画像はクリップボードに入るだけで、ほかのどこにも送られません。
+録画はしません。動画のフレームは、そのまま画像になります。通信は一切しません。何も集めません。保存するのは、ツールバーのボタンの撮り方の設定だけで、このブラウザの中にだけ置きます（同期しません）。画像はクリップボードに入るだけで、ほかのどこにも送られません。
 
 ### まだできないこと
 
@@ -200,7 +218,7 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 - **横にスクロールするページ。** ウィンドウの幅の分だけが写ります。
 - **ウィンドウに固定された背景**（`background-attachment: fixed`）は、1 画面ごとにくり返し写ります。
 
-次に作る予定のもの: ファイル（PNG・JPEG）に保存する、設定ページ。
+次に作る予定のもの: ファイル（PNG・JPEG）に保存する。できたら、ツールバーのボタンの撮り方としても選べるようにします。
 
 ### 開発
 
