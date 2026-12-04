@@ -118,6 +118,44 @@ ${sections}
 </body></html>`;
 }
 
+export const SIDEBAR_COLOR = '#37474f';
+
+/**
+ * A page laid out like a web app: it does not scroll itself. A header sits on
+ * top, a sidebar on the right, and only the area between them scrolls, with a
+ * title that sticks to its top. The shell is either the body made as tall as
+ * the window, or an element fixed to all four sides of it.
+ */
+export function panePage(count, { shell = 'body' } = {}) {
+  const sections = Array.from({ length: count }, (_, i) =>
+    `<section style="background:${SECTION_COLORS[i % SECTION_COLORS.length]}">${i + 1}</section>`,
+  ).join('\n');
+  const outer = shell === 'fixed'
+    ? '.shell { position: fixed; inset: 0 }'
+    : 'html, body { height: 100%; overflow: hidden } .shell { height: 100% }';
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>Clip pane page (${count} sections)</title>
+<style>
+  html, body { margin: 0 }
+  ${outer}
+  .shell { display: flex; flex-direction: column }
+  header { flex: none; height: 60px; background: ${HEADER_COLOR} }
+  .columns { flex: 1; display: flex; min-height: 0 }
+  main { flex: 1; overflow-y: auto }
+  aside { flex: none; width: 240px; background: ${SIDEBAR_COLOR} }
+  .title { position: sticky; top: 0; height: 40px; z-index: 1; background: ${STICKY_COLOR} }
+  section { height: 800px; display: flex; align-items: center; justify-content: center; font: bold 120px system-ui }
+  footer { height: 100px; background: ${FOOTER_COLOR} }
+</style></head>
+<body><div class="shell">
+<header></header>
+<div class="columns"><main><div class="title"></div>
+${sections}
+<footer></footer>
+</main><aside></aside></div>
+</div></body></html>`;
+}
+
 /** A page that gets longer every time its end is reached, up to a limit. */
 export function growingPage(steps) {
   return `<!doctype html>

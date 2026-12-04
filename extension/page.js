@@ -45,6 +45,7 @@
       fixed: new Map(), // element -> 'first' | 'last' | 'always'
       hidden: new Set(),
       settled: new WeakSet(), // sticky elements already dealt with
+      inner: null, // the inner scrolling area that was let out, and where it was scrolled to
       canceled: false,
       input: new AbortController(),
     };
@@ -56,6 +57,11 @@
       setStyle(element, 'scroll-snap-type', 'none');
       setStyle(element, 'overflow-anchor', 'none');
     }
+    // Web apps often keep the page still and scroll an area inside it. Let
+    // that area out to its full height, so that the document scrolls instead.
+    const inner = findInnerScroller();
+    if (inner) letOut(inner);
+
     // Overlay scrollbars (the macOS default) fade in when the page scrolls and
     // would be in the picture. Ordinary scrollbars take up room, so hiding
     // them would change the layout; those are cut off the image instead.
@@ -65,6 +71,7 @@
       width: scroller().clientWidth,
       height: scroller().scrollHeight,
       scale: window.devicePixelRatio,
+      innerScroller: Boolean(session.inner),
     };
   }
 
@@ -160,7 +167,7 @@
   function restore() {
     hideMark();
     if (!session) return;
-    const { x, y, styles, input } = session;
+    const { x, y, styles, input, inner } = session;
     session = null;
     input.abort();
     // Put transitions back last, so that nothing fades back into view.
@@ -169,6 +176,7 @@
     void document.documentElement.offsetHeight;
     for (const entry of undo) if (entry[1] === 'transition') putBack(entry);
     window.scrollTo({ left: x, top: y, behavior: 'instant' });
+    if (inner) scrollBack(inner);
   }
 
   function putBack([element, property, value, priority]) {
@@ -288,6 +296,111 @@
     }
     setStyle(element, 'position', 'relative');
     for (const side of ['top', 'right', 'bottom', 'left']) setStyle(element, side, 'auto');
+  }
+
+  // ---------------------------------------------------- inner scrolling areas
+
+  /** An inner area has to cover more than this share of the window to be let out. */
+  const MIN_SCROLLER_SHARE = 0.25;
+  const SCROLLABLE = new Set(['auto', 'scroll', 'overlay']);
+  const OPEN = new Set(['visible', 'clip']);
+
+  /**
+   * On a page that does not scroll itself, the largest area inside it that the
+   * user can scroll, as long as it takes up a good part of the window. Small
+   * boxes that scroll (code, chat widgets) are left alone.
+   */
+  function findInnerScroller() {
+    const root = scroller();
+    if (root.scrollHeight > root.clientHeight + 1) return null; // the document scrolls; that is what we scroll
+    let best = null;
+    let bestArea = window.innerWidth * window.innerHeight * MIN_SCROLLER_SHARE;
+    for (const element of everyElement(document)) {
+      if (element === root || element.scrollHeight <= element.clientHeight + 1) continue;
+      const { overflowY, visibility } = getComputedStyle(element);
+      if (!SCROLLABLE.has(overflowY) || visibility !== 'visible') continue;
+      const rect = element.getBoundingClientRect();
+      const width = Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0);
+      const height = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
+      const area = Math.max(0, width) * Math.max(0, height);
+      if (area > bestArea) {
+        best = element;
+        bestArea = area;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Lets an inner scrolling area grow to the height of its content, and
+   * everything around it with it, so that the document scrolls instead.
+   * Undone by restore(), which also scrolls the area back to where it was.
+   *
+   * If the document still does not scroll afterwards, the page is put back
+   * at once, and only what is visible is captured, as before.
+   */
+  function letOut(element) {
+    const before = session.styles.length;
+    const position = { element, top: element.scrollTop, left: element.scrollLeft };
+    const chain = [];
+    for (let node = element; node; node = parentOf(node)) chain.push(node);
+    // Read everything first: loosening one element changes how the next one looks.
+    const plans = chain.map((node) => planLoosening(node));
+    plans.forEach((plan, i) => loosen(chain[i], plan));
+
+    const root = scroller();
+    if (root.scrollHeight > root.clientHeight + 1) {
+      session.inner = position;
+      return;
+    }
+    for (const entry of session.styles.splice(before).reverse()) putBack(entry);
+    scrollBack(position);
+  }
+
+  /** What has to change about an element on the way from the inner area up to the document. */
+  function planLoosening(element) {
+    const style = getComputedStyle(element);
+    const parent = parentOf(element);
+    const around = parent ? getComputedStyle(parent) : null;
+    return {
+      overflowY: style.overflowY,
+      overflowX: style.overflowX,
+      position: style.position,
+      contain: style.contain,
+      // Grows in a column of a flexbox: it should take the height of its content.
+      inColumn: Boolean(around && around.display.includes('flex') && around.flexDirection.startsWith('column')),
+    };
+  }
+
+  function loosen(element, { overflowY, overflowX, position, contain, inColumn }) {
+    // visible next to anything but clip turns into auto, so the other side is clipped.
+    if (!OPEN.has(overflowY)) setStyle(element, 'overflow-y', 'visible');
+    if (!OPEN.has(overflowX)) setStyle(element, 'overflow-x', 'clip');
+    setStyle(element, 'height', 'auto');
+    setStyle(element, 'max-height', 'none');
+    if (contain !== 'none' && contain !== '') setStyle(element, 'contain', 'none');
+    if (position === 'fixed' || position === 'absolute') {
+      // A shell pinned to all four sides of the window would stay as tall as
+      // the window, and, if fixed, would not move when the document scrolls.
+      if (position === 'fixed') setStyle(element, 'position', 'absolute');
+      setStyle(element, 'bottom', 'auto');
+    }
+    if (inColumn) {
+      setStyle(element, 'flex-basis', 'auto');
+      setStyle(element, 'flex-shrink', '0');
+    }
+  }
+
+  /** The element an element is laid out in, across shadow roots and slots. */
+  function parentOf(element) {
+    if (element.assignedSlot) return element.assignedSlot;
+    if (element.parentElement) return element.parentElement;
+    const parent = element.parentNode;
+    return parent instanceof ShadowRoot ? parent.host : null;
+  }
+
+  function scrollBack({ element, top, left }) {
+    element.scrollTo({ left, top, behavior: 'instant' });
   }
 
   // --------------------------------------------------------- waiting for it
