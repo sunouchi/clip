@@ -14,8 +14,9 @@ Press the toolbar button and the whole page, including everything below the fold
 | --- | --- | --- |
 | Capture the full page | Toolbar button, or `Command+Shift+1` | Toolbar button, or `Ctrl+Shift+1` |
 | Capture the visible area | `Command+Shift+2` | `Ctrl+Shift+2` |
+| Save the full page as a PDF | Menu on the toolbar button | Menu on the toolbar button |
 
-Both are also in the menu you get by right-clicking the toolbar button. Press `Esc` to cancel a capture. `Command+Shift+3` and `Command+Shift+4` are kept free for functions to come.
+All of these are in the menu you get by right-clicking the toolbar button. Press `Esc` to cancel a capture. `Command+Shift+3` and `Command+Shift+4` are kept free for functions to come. Saving as a PDF has no shortcut of its own; you can give it one at `chrome://extensions/shortcuts`.
 
 - **A flash and a green check mark** mean the image is on the clipboard.
 - **A red exclamation mark** means the capture failed, with the reason next to it. On pages that Chrome does not let extensions touch, there is only the mark on the toolbar button; hover over it to read why.
@@ -66,6 +67,14 @@ On a made-up page with text, cards, buttons and noisy pictures (22 screens, 15 o
 
 `chrome.debugger` renders the whole page at once, in 0.3 to 2 seconds. Version 0.1 did that. But on every capture Chrome shows a bar saying that the extension started debugging the browser, and extensions cannot hide it.
 
+### Saving as a PDF
+
+The PDF holds the same image that would go to the clipboard, without loss, so it looks exactly like the page on screen. Its text cannot be selected or searched. It goes to your Downloads folder, named after the page's title and the time.
+
+The PDF page is as wide as the browser window, at 96 CSS px to the inch. Pages longer than 200 inches (about 19,200 CSS px), which PDF readers do not open, are cut into equal PDF pages.
+
+Chrome can also print a page to PDF, with text that can be selected. Clip does not do that: it would need `chrome.debugger` and its bar (see above), and it lays the page out for print, which can look quite different from the screen.
+
 ## Permissions and privacy
 
 | Permission | What for |
@@ -75,8 +84,9 @@ On a made-up page with text, cards, buttons and noisy pictures (22 screens, 15 o
 | `clipboardWrite` | Putting the image on the clipboard |
 | `contextMenus` | The menu on the toolbar button |
 | `tabCapture`, `offscreen` | Filming that tab, without sound, while a long page is captured. Chrome may mark the tab as being captured for those few seconds |
+| `downloads`, `offscreen` | Saving a PDF to your Downloads folder, when you ask for one |
 
-Nothing is recorded: video frames go straight into the image. It makes no network requests, stores nothing and collects nothing. The image goes to your clipboard and nowhere else.
+Nothing is recorded: video frames go straight into the image. It makes no network requests, keeps nothing in the extension and collects nothing. The image goes to your clipboard, or to your Downloads folder when you save it as a PDF, and nowhere else.
 
 ## What it does not do yet
 
@@ -88,7 +98,7 @@ Nothing is recorded: video frames go straight into the image. It makes no networ
 - **Pages that scroll sideways.** Only the part as wide as the window is captured.
 - **Backgrounds fixed to the window** (`background-attachment: fixed`) repeat on every screen.
 
-Planned next: saving to a file (PNG or JPEG), and an options page.
+Planned next: saving to an image file (PNG or JPEG), and an options page.
 
 ## Development
 
@@ -126,8 +136,9 @@ Screenshots can contain private information. Samples and test data in this repos
 | --- | --- | --- |
 | ページ全体を撮る | ツールバーのボタン、または `Command+Shift+1` | ツールバーのボタン、または `Ctrl+Shift+1` |
 | 表示中の範囲だけを撮る | `Command+Shift+2` | `Ctrl+Shift+2` |
+| ページ全体を PDF で保存する | ツールバーのボタンのメニュー | ツールバーのボタンのメニュー |
 
-どちらも、ツールバーのボタンを右クリックしたメニューにもあります。撮っている途中でやめるには、`Esc` を押します。`Command+Shift+3` と `Command+Shift+4` は、これから作る機能のために空けてあります。
+どれも、ツールバーのボタンを右クリックしたメニューにあります。撮っている途中でやめるには、`Esc` を押します。`Command+Shift+3` と `Command+Shift+4` は、これから作る機能のために空けてあります。PDF で保存するショートカットキーは、はじめは決めていません。`chrome://extensions/shortcuts` で割り当てられます。
 
 - **画面が光り、緑のチェックが出たら**、画像がクリップボードに入っています。
 - **赤い「!」が出たら**、失敗です。理由が横に出ます。拡張機能が触れないページでは、ツールバーのボタンにだけ「!」が出ます。ボタンにカーソルを載せると、理由が読めます。
@@ -178,6 +189,14 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 
 `chrome.debugger` を使うと、ページ全体を一度に描かせて、0.3〜2 秒で撮れます。バージョン 0.1 はこの方法でした。ただし、撮るたびに「デバッグを開始しました」という帯を Chrome が出し、拡張機能の側からは消せません。
 
+#### PDF で保存する
+
+PDF には、クリップボードに入るのと同じ画像を、劣化させずに貼ります。見た目は画面どおりです。文字は選べず、検索もできません。保存先は「ダウンロード」フォルダで、ファイル名はページのタイトルと日時です。
+
+PDF のページの幅は、ブラウザのウィンドウの幅です（96 CSS px を 1 インチとします）。200 インチ（およそ 19,200 CSS px）より長いページは、PDF のリーダーが開けないので、同じ長さの PDF のページに分けます。
+
+Chrome にページを PDF に印刷させると、文字を選べる PDF になります。Clip がそうしないのは、`chrome.debugger` とその帯（上を参照）が要るうえ、印刷用に組み直すので、画面と見た目が変わることがあるためです。
+
 ### 権限とプライバシー
 
 | 権限 | 使い道 |
@@ -187,8 +206,9 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 | `clipboardWrite` | 画像をクリップボードに入れる |
 | `contextMenus` | ツールバーのボタンのメニュー |
 | `tabCapture`・`offscreen` | 長いページを撮る間、そのタブを動画として取り込む（音は取らない）。その数秒間、Chrome がタブに取り込み中の印を付けることがある |
+| `downloads`・`offscreen` | PDF で保存すると選んだときに、「ダウンロード」フォルダに保存する |
 
-録画はしません。動画のフレームは、そのまま画像になります。通信は一切しません。何も保存せず、何も集めません。画像はクリップボードに入るだけで、ほかのどこにも送られません。
+録画はしません。動画のフレームは、そのまま画像になります。通信は一切しません。拡張機能の中には何も残さず、何も集めません。画像はクリップボードに入るか、PDF で保存したときは「ダウンロード」フォルダに入るだけで、ほかのどこにも送られません。
 
 ### まだできないこと
 
@@ -200,7 +220,7 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 - **横にスクロールするページ。** ウィンドウの幅の分だけが写ります。
 - **ウィンドウに固定された背景**（`background-attachment: fixed`）は、1 画面ごとにくり返し写ります。
 
-次に作る予定のもの: ファイル（PNG・JPEG）に保存する、設定ページ。
+次に作る予定のもの: 画像のファイル（PNG・JPEG）に保存する、設定ページ。
 
 ### 開発
 

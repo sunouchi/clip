@@ -11,10 +11,12 @@
  * and version 0.1 did that. But Chrome then shows a "started debugging this
  * browser" bar on every capture, and extensions cannot hide it.
  *
- * Nothing leaves the browser. No network requests, no storage.
+ * The image goes to the clipboard. Saved as a PDF (see pdf.js), it goes to
+ * the Downloads folder instead. Nothing leaves the browser. No network
+ * requests, no storage.
  */
 
-importScripts('yuv.js');
+importScripts('yuv.js', 'pdf.js');
 
 const DEFAULT_TITLE = chrome.runtime.getManifest().action.default_title;
 const BADGE_MS = 2500;
@@ -42,6 +44,13 @@ const VIDEO_START_MS = 2000;
 const VIDEO_FRAME_MS = 1000;
 
 /**
+ * How long to wait for a URL for the PDF, and for Chrome to save it. After
+ * that, saving goes on without us (a Save As dialog may be waiting).
+ */
+const SAVE_START_MS = 5000;
+const SAVE_WAIT_MS = 60_000;
+
+/**
  * Pages can grow while we scroll (lazy images, endless feeds). Follow them up
  * to this many times the height they had at the start, then stop.
  */
@@ -54,29 +63,41 @@ chrome.action.onClicked.addListener((tab) => run(tab, 'full'));
 
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'capture-visible') run(tab, 'visible');
+  if (command === 'save-pdf') run(tab, 'pdf');
 });
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'full', title: 'Capture the full page', contexts: ['action'] });
     chrome.contextMenus.create({ id: 'visible', title: 'Capture the visible area', contexts: ['action'] });
+    chrome.contextMenus.create({ id: 'pdf', title: 'Save the full page as a PDF', contexts: ['action'] });
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => run(tab, info.menuItemId));
 
-/** Captures the tab, puts the image on the clipboard and tells the user how it went. */
+/**
+ * Captures the tab, puts the image on the clipboard (or saves it as a PDF, in
+ * mode 'pdf') and tells the user how it went.
+ */
 async function run(tab, mode) {
   if (tab?.id === undefined || busy) return;
   busy = true;
   const startedAt = performance.now();
   try {
-    const shot = mode === 'visible' ? await captureVisibleArea(tab) : await captureFullPage(tab);
+    const shot = mode === 'visible'
+      ? await captureVisibleArea(tab)
+      : await captureFullPage(tab, mode === 'pdf' ? 'pdf' : 'png');
     const capturedAt = performance.now();
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot.png })]);
+    if (mode === 'pdf') await savePdf(shot.pdf, pdfFileName(shot.title || tab.title, new Date()));
+    else await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot.png })]);
     const totalMs = performance.now() - startedAt;
-    const stats = { mode, ...shot, png: undefined, thumbnail: undefined, copyMs: totalMs - (capturedAt - startedAt), totalMs };
-    console.info(`[clip] copied ${shot.width} × ${shot.height} px in ${Math.round(totalMs)} ms`, stats);
+    const stats = {
+      mode, ...shot, png: undefined, pdf: undefined, thumbnail: undefined, title: undefined,
+      copyMs: totalMs - (capturedAt - startedAt), totalMs,
+    };
+    const done = mode === 'pdf' ? 'saved' : 'copied';
+    console.info(`[clip] ${done} ${shot.width} × ${shot.height} px in ${Math.round(totalMs)} ms`, stats);
     await report(tab, { ok: true, ...stats, thumbnail: shot.thumbnail });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -102,8 +123,8 @@ async function captureVisibleArea(tab) {
   return { png, thumbnail, width, height, screens: 1, filmed: 0, complete: true };
 }
 
-/** Scrolls through the page and captures all of it. */
-async function captureFullPage(tab) {
+/** Scrolls through the page and captures all of it, as a PNG or, with format 'pdf', a PDF. */
+async function captureFullPage(tab, format = 'png') {
   const startedAt = performance.now();
   const fitsInTime = (ms) => performance.now() - startedAt + ms <= limits.exactMs;
   await injectPageScript(tab);
@@ -165,11 +186,13 @@ async function captureFullPage(tab) {
     // Put the page back before encoding; encoding a long image takes a while.
     await callPage(tab, 'restore');
     const { canvas, width, height, screens, filmed } = image.finish();
-    const [png, thumbnail] = await Promise.all([
-      canvas.convertToBlob({ type: 'image/png' }),
+    const [file, thumbnail] = await Promise.all([
+      format === 'pdf'
+        ? canvasToPdf(canvas, { scale: page.scale, title: page.title })
+        : canvas.convertToBlob({ type: 'image/png' }),
       makeThumbnail(canvas, width, height),
     ]);
-    return { png, thumbnail, width, height, screens, filmed, complete };
+    return { [format]: file, thumbnail, width, height, screens, filmed, complete, title: page.title };
   } finally {
     await callPage(tab, 'restore').catch(() => {}); // does nothing the second time
   }
@@ -325,6 +348,56 @@ class Video {
 
 async function closeOffscreenDocument() {
   if (await chrome.offscreen.hasDocument()) await chrome.offscreen.closeDocument().catch(() => {});
+}
+
+// ------------------------------------------------------------------ saving
+
+/**
+ * Saves a PDF to the Downloads folder. A service worker cannot make a URL for
+ * it, so an offscreen document does (see save.js), and stays until Chrome has
+ * saved the file.
+ */
+async function savePdf(pdf, filename) {
+  await closeOffscreenDocument();
+  await chrome.offscreen.createDocument({
+    url: 'save.html',
+    reasons: ['BLOBS'],
+    justification: 'Make a URL for the PDF of the page, so that Chrome can save it.',
+  });
+  const channel = new BroadcastChannel('clip-save');
+  try {
+    const url = await within(SAVE_START_MS, new Promise((resolve, reject) => {
+      channel.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.url));
+      channel.postMessage({ pdf });
+    }));
+    const id = await chrome.downloads.download({ url, filename, conflictAction: 'uniquify' });
+    const saving = downloaded(id);
+    saving.catch(() => {}); // reported by the race below, unless it ends after that
+    await Promise.race([saving, sleep(SAVE_WAIT_MS)]);
+  } finally {
+    channel.close();
+    await closeOffscreenDocument();
+  }
+}
+
+/** Settles when Chrome has saved a download, or rejects when it did not. */
+function downloaded(id) {
+  let listener;
+  return new Promise((resolve, reject) => {
+    const settle = (state, error) => {
+      if (state === 'complete') resolve();
+      if (state !== 'interrupted') return;
+      reject(new Error(error === 'USER_CANCELED'
+        ? 'Saving the PDF was canceled.'
+        : `Chrome could not save the PDF (${error ?? 'no reason given'}).`));
+    };
+    listener = (delta) => {
+      if (delta.id === id) settle(delta.state?.current, delta.error?.current);
+    };
+    chrome.downloads.onChanged.addListener(listener);
+    // It may have finished before we started listening.
+    chrome.downloads.search({ id }).then(([item]) => settle(item?.state, item?.error), reject);
+  }).finally(() => chrome.downloads.onChanged.removeListener(listener));
 }
 
 /**
@@ -484,14 +557,17 @@ async function report(tab, outcome) {
   const tabId = tab.id;
   const size = `${outcome.width} × ${outcome.height} px`;
   const what = outcome.mode === 'visible' ? 'Visible area' : 'Full page';
+  const saved = outcome.mode === 'pdf';
   const toast = outcome.ok
     ? {
         ok: true,
-        title: outcome.complete ? 'Copied to the clipboard' : 'Copied, but not the whole page',
+        title: outcome.complete
+          ? (saved ? 'Saved as a PDF' : 'Copied to the clipboard')
+          : `${saved ? 'Saved' : 'Copied'}, but not the whole page`,
         detail: outcome.complete ? `${what}, ${size}` : `The rest could not be scrolled to. ${size}`,
         thumbnail: outcome.thumbnail,
       }
-    : { ok: false, title: 'Could not capture this page', detail: outcome.reason };
+    : { ok: false, title: saved ? 'Could not save this page as a PDF' : 'Could not capture this page', detail: outcome.reason };
 
   // No toast on pages that cannot be scripted. The badge is all there is.
   const toasted = callPage(tab, 'showToast', toast).catch(() => {});
