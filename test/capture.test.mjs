@@ -18,8 +18,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import {
-  BAR_COLOR, CARD_COLOR, FOOTER_COLOR, HEADER_COLOR, REVEAL_COLOR, SECTION_COLORS, STICKY_COLOR,
-  barsPage, growingPage, rulerPage, sectionsPage, trickyPage,
+  BAR_COLOR, CARD_COLOR, FOOTER_COLOR, HEADER_COLOR, REVEAL_COLOR, SECTION_COLORS, SIDEBAR_COLOR, STICKY_COLOR,
+  barsPage, growingPage, panePage, rulerPage, sectionsPage, trickyPage,
 } from './pages.mjs';
 
 const EXTENSION = fileURLToPath(new URL('../extension', import.meta.url));
@@ -55,6 +55,7 @@ before(async () => {
     if (query.has('bars')) body = barsPage(Number(query.get('bars')));
     if (query.has('tricky')) body = trickyPage(Number(query.get('footer') ?? 200));
     if (query.has('growing')) body = growingPage(Number(query.get('growing')));
+    if (query.has('pane')) body = panePage(Number(query.get('pane')), { shell: query.get('shell') ?? 'body' });
     const headers = { 'content-type': 'text/html; charset=utf-8' };
     if (query.has('csp')) headers['content-security-policy'] = "default-src 'none'; style-src 'sha256-x'; require-trusted-types-for 'script'";
     return route.fulfill({ headers, body });
@@ -212,6 +213,7 @@ function inspectClipboardImage(page, expected) {
         ({ color, top: Math.round(start / scale), height: Math.round((end - start) / scale) })),
       topRightColor: colorAt(bitmap.width - Math.round(60 * scale), Math.round(30 * scale)),
       bottomColor: colorAt(Math.round(20 * scale), bitmap.height - Math.round(10 * scale)),
+      bottomRightColor: colorAt(bitmap.width - Math.round(20 * scale), bitmap.height - Math.round(10 * scale)),
       sectionColors: (expected.sectionCenters ?? []).map((y) => colorAt(Math.round(20 * scale), Math.round(y * scale))),
     };
   }, expected);
@@ -235,6 +237,7 @@ async function assertSectionsPageCaptured(page, { readIn = page, tolerance = 0 }
   const result = await capture(page);
   assert.equal(result.ok, true, `capture failed: ${result.reason}`);
   assert.equal(result.complete, true, 'the whole page was captured');
+  assert.equal(result.innerScroller, false, 'the document itself is scrolled');
   const scrollY = await page.evaluate(() => Math.round(window.scrollY));
   if (readIn !== page) await readIn.bringToFront();
   const image = await inspectClipboardImage(readIn, expected);
@@ -691,6 +694,103 @@ describe('pages that fight back', () => {
     assert.match(result.reason, /switched to another tab/);
     await page.close();
     await other.close();
+  });
+});
+
+describe(`pages that scroll inside a container (device scale ${DEVICE_SCALE})`, () => {
+  /** Everything about the pane page that a capture could have changed. */
+  function paneState(page) {
+    return page.evaluate((toast) => {
+      const copy = document.documentElement.cloneNode(true);
+      copy.querySelectorAll(toast).forEach((element) => element.remove());
+      return { html: copy.outerHTML, scrollY: Math.round(window.scrollY),
+        paneScrollTop: Math.round(document.querySelector('main').scrollTop) };
+    }, TOAST);
+  }
+
+  /** Where things would be if the scrolling area were as tall as its content. */
+  function measurePanePage(page) {
+    return page.evaluate(() => {
+      const main = document.querySelector('main');
+      const top = main.getBoundingClientRect().top;
+      return {
+        cssHeight: Math.round(top + main.scrollHeight),
+        sectionCenters: [...main.querySelectorAll('section')].map((section) =>
+          Math.round(section.getBoundingClientRect().top + main.scrollTop + section.offsetHeight / 2)),
+      };
+    });
+  }
+
+  async function assertPanePageCaptured(url, { tolerance = 0 } = {}) {
+    const page = await openPage(url);
+    await page.evaluate(() => { document.querySelector('main').scrollTop = 1500; });
+    await waitUntilStill(page);
+    const before = await paneState(page);
+    const measured = await measurePanePage(page);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), false,
+      'the page itself does not scroll');
+
+    const result = await capture(page);
+    assert.equal(result.ok, true, `capture failed: ${result.reason}`);
+    assert.equal(result.complete, true);
+    assert.equal(result.innerScroller, true, 'the inner area was let out');
+    // A scrollbar may have moved from the area to the document, so take the width from the image.
+    const expected = { ...measured, cssWidth: result.width / DEVICE_SCALE };
+    const image = await inspectClipboardImage(page, expected);
+
+    assert.deepEqual(placesOf(image, HEADER_COLOR, tolerance).map(({ top, height }) => [top, height]), [[0, 60]],
+      'the header appears once, at the top');
+    assert.deepEqual(placesOf(image, STICKY_COLOR, tolerance).map(({ top, height }) => [top, height]), [[60, 40]],
+      'the title that sticks to the top of the area appears once, in its place');
+    const wrong = expected.sectionCenters
+      .map((_, i) => ({ section: i, is: image.sectionColors[i], shouldBe: SECTION_COLORS[i % SECTION_COLORS.length] }))
+      .filter(({ is, shouldBe }) => difference(is, shouldBe) > tolerance);
+    assert.deepEqual(wrong, [], 'every section is where it should be');
+    assert.ok(difference(image.bottomColor, FOOTER_COLOR) <= tolerance, 'the image ends with the footer');
+    assert.ok(difference(image.bottomRightColor, SIDEBAR_COLOR) <= tolerance, 'the sidebar reaches down to the end');
+    assert.ok(Math.abs(image.height / image.scale - expected.cssHeight) <= 1,
+      `the image is as tall as the content (${image.height / image.scale} for ${expected.cssHeight})`);
+
+    await waitUntilStill(page);
+    assert.deepEqual(await paneState(page), before, 'the page is as it was, and the area scrolled back');
+    await assertNothingLeftBehind(page);
+    await page.close();
+    return result;
+  }
+
+  describe('exact screens', () => {
+    before(() => setExactMs(Infinity));
+    after(() => setExactMs(2500));
+
+    test('captures all of an area that scrolls inside a page as tall as the window', TIMEOUT, async () => {
+      const result = await assertPanePageCaptured(`${ORIGIN}/?pane=6`);
+      assert.ok(result.screens > 3);
+    });
+
+    test('captures all of an area that scrolls inside a shell fixed to the window', TIMEOUT, async () => {
+      await assertPanePageCaptured(`${ORIGIN}/?pane=6&shell=fixed`);
+    });
+  });
+
+  test('films a long area like a long page', TIMEOUT, async () => {
+    const result = await assertPanePageCaptured(`${ORIGIN}/?pane=15`, { tolerance: 3 });
+    assert.ok(result.filmed > 0, `${result.filmed} of ${result.screens} screens were filmed. ${videoTrouble.at(-1) ?? ''}`);
+  });
+
+  test('leaves a page alone whose small boxes scroll, but not the page itself', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?pane=6`);
+    // Make the area that scrolls a small box.
+    await page.evaluate(() => {
+      document.querySelector('.columns').style.cssText = 'flex: none; height: 150px; display: flex';
+    });
+    await waitUntilStill(page);
+    const before = await paneState(page);
+    const result = await capture(page);
+    assert.equal(result.ok, true, result.reason);
+    assert.equal(result.innerScroller, false);
+    assert.equal(result.screens, 1);
+    assert.deepEqual(await paneState(page), before);
+    await page.close();
   });
 });
 

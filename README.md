@@ -60,6 +60,7 @@ On a made-up page with text, cards, buttons and noisy pictures (22 screens, 15 o
 - Headers, menus and bars that stay put while the page scrolls appear once: at the top of the image, or at the bottom for things pinned to the bottom of the window.
 - Content that fades in as you scroll to it is captured fully visible. Images get a moment to load.
 - Smooth scrolling and scroll snapping are out of the way during the capture.
+- Pages that do not scroll themselves but keep their content in an inner scrolling area, as many web apps and admin screens do, are captured in full: for the capture, the largest such area (at least a quarter of the window) is let out to the height of its content, and the page scrolls instead.
 - Afterwards the page is put back the way it was, scroll position included.
 
 ### Why not faster
@@ -83,7 +84,7 @@ Nothing is recorded: video frames go straight into the image. It makes no networ
 - **Very long pages.** An image cannot be taller than 65,535 pixels (about 32,000 CSS px on a Retina display). Clip refuses such pages rather than producing a broken image.
 - **Endless pages.** Clip follows a page that grows while it scrolls up to one and a half times the height it had at first, then stops and says so.
 - **Browser pages.** Chrome does not let extensions scroll `chrome://` pages or the Chrome Web Store. The visible area of `chrome://` pages can be captured.
-- **Pages that scroll inside a container.** Clip scrolls the document. If the page keeps its content in an inner scrolling area, only the visible part of that area is captured.
+- **More than one inner scrolling area.** Only the largest is let out, and only on pages that do not scroll themselves. Lists that draw only the rows in view (virtual scrolling) may come out with blank space below the first screen, and layouts that fix the height of the area in other ways may look different in the image.
 - **Filming in windows of an odd size.** Video comes in even sizes only. If the page area is an odd number of pixels wide or tall, which happens on displays that are not Retina, every screen is captured exactly, at two per second.
 - **Pages that scroll sideways.** Only the part as wide as the window is captured.
 - **Backgrounds fixed to the window** (`background-attachment: fixed`) repeat on every screen.
@@ -172,6 +173,7 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 - スクロールしても動かないヘッダー・メニュー・バーは、1 回だけ写します。上に固定されたものは画像の先頭に、下に固定されたものは画像の末尾に写ります。
 - スクロールすると浮かび上がる内容は、出きった状態で写します。画像には、読み込む時間を少し与えます。
 - 滑らかなスクロールと、位置の吸着は、撮る間だけ止めます。
+- ウェブアプリや管理画面に多い、ページそのものはスクロールせず、内側の枠の中だけがスクロールするページも、全体を撮ります。撮る間だけ、そうした枠のうち一番大きなもの（ウィンドウの 4 分の 1 以上）を中身の高さまで広げ、ページのほうをスクロールします。
 - 撮り終えたら、スクロールの位置も含めて、ページを元に戻します。
 
 #### もっと速くしない理由
@@ -195,7 +197,7 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 - **とても長いページ。** 画像の高さは 65,535 ピクセルまでです（Retina の画面では、およそ 32,000 CSS px）。それを超えるページは、壊れた画像を作らず、撮れないと知らせます。
 - **終わりのないページ。** スクロールすると伸びるページは、はじめの高さの 1.5 倍まで追いかけ、そこで止めて、そのことを知らせます。
 - **ブラウザ自身のページ。** Chrome は、拡張機能が `chrome://` のページや Chrome ウェブストアをスクロールすることを認めていません。`chrome://` のページは、表示中の範囲なら撮れます。
-- **内側の枠の中でスクロールするページ。** Clip がスクロールするのは文書の全体です。内容が内側のスクロール領域に入っているページでは、その領域の見えている部分だけが写ります。
+- **内側のスクロールする枠が複数あるページ。** 広げるのは一番大きな枠だけで、ページそのものがスクロールしない場合に限ります。見えている行だけを描くリスト（仮想スクロール）では、最初の画面より下が空白になることがあります。ほかの方法で枠の高さを決めている作りでは、画像の見た目が実際と変わることがあります。
 - **大きさが奇数のウィンドウでの、動画からの取り込み。** 動画は偶数の大きさしか扱えません。ページの表示部分の幅か高さが奇数ピクセルのとき（Retina でない画面で起きます）は、すべての画面を、1 秒に 2 画面ずつ正確に撮ります。
 - **横にスクロールするページ。** ウィンドウの幅の分だけが写ります。
 - **ウィンドウに固定された背景**（`background-attachment: fixed`）は、1 画面ごとにくり返し写ります。
