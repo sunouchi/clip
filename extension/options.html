@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Clip options</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font: 14px/1.5 system-ui, sans-serif;
+  }
+  body {
+    max-width: 36rem;
+    margin: 2rem auto;
+    padding: 0 1.5rem;
+  }
+  h1 {
+    font-size: 1.5rem;
+    margin: 0 0 1.5rem;
+  }
+  h2 {
+    font-size: 1rem;
+    margin: 2rem 0 0.5rem;
+  }
+  p {
+    margin: 0.5rem 0;
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+  label {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.25rem 0;
+  }
+  .note {
+    color: GrayText;
+  }
+  #saved {
+    min-height: 1.5em;
+    color: #1a7f37;
+  }
+  table {
+    border-collapse: collapse;
+    margin: 0.5rem 0 1rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 0.25rem 1.5rem 0.25rem 0;
+    font-weight: normal;
+  }
+  kbd {
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  button {
+    font: inherit;
+    padding: 0.25rem 0.75rem;
+  }
+</style>
+
+<h1>Clip options</h1>
+
+<h2 id="button-heading">When you click the toolbar button</h2>
+<fieldset id="button" aria-labelledby="button-heading"></fieldset>
+<p id="saved" role="status"></p>
+<p class="note">Every way is also in the menu you get by right-clicking the toolbar button.</p>
+
+<h2>Shortcuts</h2>
+<table>
+  <tbody id="shortcuts"></tbody>
+</table>
+<p class="note">Chrome keeps the shortcuts of all extensions in one place. Change them there.</p>
+<p><button type="button" id="change-shortcuts">Change shortcuts…</button></p>
+
+<script src="actions.js"></script>
+<script src="options.js"></script>
+</html>
