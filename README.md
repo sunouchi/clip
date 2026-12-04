@@ -70,13 +70,15 @@ On a made-up page with text, cards, buttons and noisy pictures (22 screens, 15 o
 
 | Permission | What for |
 | --- | --- |
-| `activeTab` | Capturing the tab you are on, only when you press the button or a shortcut |
+| `activeTab` | Capturing the tab you are on, only when you press the button, a shortcut or an item in its menu |
 | `scripting` | Scrolling that tab and showing the result in it |
 | `clipboardWrite` | Putting the image on the clipboard |
 | `contextMenus` | The menu on the toolbar button |
 | `tabCapture`, `offscreen` | Filming that tab, without sound, while a long page is captured. Chrome may mark the tab as being captured for those few seconds |
 
-Nothing is recorded: video frames go straight into the image. It makes no network requests, stores nothing and collects nothing. The image goes to your clipboard and nowhere else.
+**Neither the images Clip takes nor the contents of the pages it captures leave your computer.** Clip makes no network requests, stores nothing and collects nothing. The image goes to your clipboard and nowhere else. Nothing is recorded: video frames go straight into the image. To scroll, Clip reads the layout of the page, not its text.
+
+The full [privacy policy](PRIVACY.md) is in this repository. What goes into the privacy fields of the Chrome Web Store is drafted in [docs/chrome-web-store.md](docs/chrome-web-store.md).
 
 ## What it does not do yet
 
@@ -182,13 +184,15 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 
 | 権限 | 使い道 |
 | --- | --- |
-| `activeTab` | いま開いているタブを撮る。ボタンかショートカットキーを押したときだけ |
+| `activeTab` | いま開いているタブを撮る。ボタン、ショートカットキー、メニューを押したときだけ |
 | `scripting` | そのタブをスクロールし、結果をその中に表示する |
 | `clipboardWrite` | 画像をクリップボードに入れる |
 | `contextMenus` | ツールバーのボタンのメニュー |
 | `tabCapture`・`offscreen` | 長いページを撮る間、そのタブを動画として取り込む（音は取らない）。その数秒間、Chrome がタブに取り込み中の印を付けることがある |
 
-録画はしません。動画のフレームは、そのまま画像になります。通信は一切しません。何も保存せず、何も集めません。画像はクリップボードに入るだけで、ほかのどこにも送られません。
+**Clip が撮った画像も、撮ったページの中身も、あなたのコンピューターの外には出ません。** 通信は一切しません。何も保存せず、何も集めません。画像はクリップボードに入るだけで、ほかのどこにも送られません。録画はしません。動画のフレームは、そのまま画像になります。スクロールのために読むのはページの配置で、文章は読みません。
+
+[プライバシーポリシー](PRIVACY.md)の全文は、このリポジトリにあります。Chrome ウェブストアのプライバシーの欄に入れる内容は、[docs/chrome-web-store.md](docs/chrome-web-store.md) に下書きしてあります。
 
 ### まだできないこと
 
