@@ -3,7 +3,7 @@
  * extension's isolated world: the page's own scripts cannot see it.
  *
  * It scrolls the page, keeps it presentable while it is captured, puts
- * everything back afterwards, and shows the toast.
+ * everything back afterwards, shows the toast, and saves images to files.
  *
  * Injected again for every capture, so it replaces whatever an earlier
  * version of the extension left behind.
@@ -421,9 +421,48 @@
     return element;
   }
 
+  // ------------------------------------------------------------------ saving
+
+  /**
+   * Saving a file the way a link on the page would, so that Clip needs no
+   * permission to manage downloads. Chrome puts it in the downloads folder,
+   * or asks where to, as it does for any download.
+   *
+   * Images can be tens of megabytes, more than goes into one message, so
+   * they come in parts.
+   */
+  let fileParts = [];
+
+  function startFile() {
+    fileParts = [];
+  }
+
+  function addToFile(base64) {
+    if (typeof Uint8Array.fromBase64 === 'function') {
+      fileParts.push(Uint8Array.fromBase64(base64));
+      return;
+    }
+    const binary = atob(base64);
+    fileParts.push(Uint8Array.from(binary, (character) => character.charCodeAt(0)));
+  }
+
+  function saveFile(name, type) {
+    const blob = new Blob(fileParts, { type });
+    fileParts = [];
+    const url = URL.createObjectURL(blob);
+    // Never in the document, so the page's own scripts do not see the click.
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    // The download reads the blob after the click; give it plenty of time.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return blob.size;
+  }
+
   // ------------------------------------------------------------- entry point
 
-  const functions = { prepare, scrollTo, showMark, restore, clearToast, showToast };
+  const functions = { prepare, scrollTo, showMark, restore, clearToast, showToast, startFile, addToFile, saveFile };
 
   globalThis.clipPage = {
     /** Chrome swallows exceptions thrown by injected code, so return them instead. */

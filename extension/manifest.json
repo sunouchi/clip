@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Clip",
-  "description": "Capture the entire page and copy it to the clipboard with one press. Nothing leaves your browser.",
+  "description": "Capture the entire page and copy it to the clipboard with one press, or save it as PNG or JPEG. Nothing leaves your browser.",
   "version": "0.3.0",
   "minimum_chrome_version": "157",
   "permissions": ["activeTab", "scripting", "clipboardWrite", "contextMenus", "tabCapture", "offscreen"],
@@ -35,6 +35,18 @@
         "mac": "Command+Shift+2"
       },
       "description": "Capture the visible area to the clipboard"
+    },
+    "save-full-png": {
+      "description": "Save the full page as PNG"
+    },
+    "save-full-jpeg": {
+      "description": "Save the full page as JPEG"
+    },
+    "save-visible-png": {
+      "description": "Save the visible area as PNG"
+    },
+    "save-visible-jpeg": {
+      "description": "Save the visible area as JPEG"
     }
   }
 }
