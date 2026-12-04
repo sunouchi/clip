@@ -3,7 +3,8 @@
  * extension's isolated world: the page's own scripts cannot see it.
  *
  * It scrolls the page, keeps it presentable while it is captured, puts
- * everything back afterwards, and shows the toast.
+ * everything back afterwards, lets the user select an area, and shows the
+ * toast.
  *
  * Injected again for every capture, so it replaces whatever an earlier
  * version of the extension left behind.
@@ -11,6 +12,8 @@
 (() => {
   const TOAST_ATTRIBUTE = 'data-clip-toast';
   const MARK_ATTRIBUTE = 'data-clip-mark';
+  const SELECT_ATTRIBUTE = 'data-clip-select';
+  const MIN_SELECTION = 4; // CSS px; anything smaller was a click, not a drag
   const MARK_CELLS = 10; // a white one, a black one and eight for the number
   const SCROLL_KEYS = new Set([
     ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
@@ -18,6 +21,9 @@
 
   /** What has to be undone after a capture; null when there is none in progress. */
   let session = null;
+
+  /** The area being selected, as { cancel }; null when there is none. */
+  let selection = null;
 
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -317,6 +323,133 @@
     ]);
   }
 
+  // ------------------------------------------------------------- selecting
+
+  /**
+   * Lets the user drag a rectangle over the window. Resolves with it, in CSS
+   * pixels of the window, once the overlay is off the screen again, so that
+   * the screen can be captured right away.
+   *
+   * Esc, leaving the tab, or cancelSelection() rejects with "Canceled.".
+   * The page cannot be scrolled meanwhile: the rectangle is of what is on
+   * screen.
+   */
+  async function select() {
+    cancelSelection();
+    await clearToast();
+    if (window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.01) {
+      throw new Error('The page is pinch-zoomed. Zoom back out and try again.');
+    }
+
+    const host = css(document.createElement('div'), {
+      all: 'initial', display: 'block', position: 'fixed', inset: '0', width: '100vw', height: '100vh',
+      margin: '0', padding: '0', border: '0', background: 'transparent', overflow: 'hidden',
+      cursor: 'crosshair', 'touch-action': 'none', 'user-select': 'none', 'z-index': '2147483647',
+    });
+    host.setAttribute(SELECT_ATTRIBUTE, '');
+    host.popover = 'manual';
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const shade = css(document.createElement('div'), {
+      position: 'absolute', inset: '0', background: 'rgba(0, 0, 0, 0.25)',
+    });
+    // The huge shadow darkens everything but the area.
+    const box = css(document.createElement('div'), {
+      position: 'absolute', display: 'none', 'box-sizing': 'border-box',
+      outline: '1px solid #fff', 'box-shadow': '0 0 0 1px rgba(0, 0, 0, 0.5), 0 0 0 100vmax rgba(0, 0, 0, 0.35)',
+    });
+    const hint = css(document.createElement('div'), {
+      position: 'absolute', top: '16px', left: '50%', transform: 'translateX(-50%)', padding: '8px 14px',
+      'border-radius': '10px', background: 'rgba(24, 24, 27, 0.92)', color: '#fff', 'white-space': 'nowrap',
+      font: '13px/1.4 system-ui, -apple-system, sans-serif', 'pointer-events': 'none',
+    });
+    hint.textContent = 'Drag over the area to capture. Esc to cancel.';
+    shadow.append(shade, box, hint);
+
+    const input = new AbortController();
+    const mine = {};
+    const done = new Promise((resolve, reject) => {
+      mine.cancel = () => reject(new Error('Canceled.'));
+      mine.finish = resolve;
+    });
+    selection = mine;
+
+    const point = (event) => ({
+      x: Math.min(Math.max(event.clientX, 0), window.innerWidth),
+      y: Math.min(Math.max(event.clientY, 0), window.innerHeight),
+    });
+    const rectangle = (a, b) => ({
+      left: Math.min(a.x, b.x),
+      top: Math.min(a.y, b.y),
+      width: Math.abs(a.x - b.x),
+      height: Math.abs(a.y - b.y),
+    });
+    let start = null;
+    const options = { capture: true, passive: false, signal: input.signal };
+
+    host.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      if (event.button !== 0) return;
+      start = point(event);
+      try {
+        host.setPointerCapture(event.pointerId); // keep following outside the window
+      } catch {
+        // Clamped to the window either way.
+      }
+    }, options);
+    host.addEventListener('pointermove', (event) => {
+      if (!start) return;
+      const { left, top, width, height } = rectangle(start, point(event));
+      css(box, { display: 'block', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+      css(shade, { display: 'none' });
+      css(hint, { display: 'none' });
+    }, options);
+    host.addEventListener('pointerup', (event) => {
+      if (!start || event.button !== 0) return;
+      const area = rectangle(start, point(event));
+      start = null;
+      if (area.width < MIN_SELECTION || area.height < MIN_SELECTION) {
+        // A click: start over.
+        css(box, { display: 'none' });
+        css(shade, { display: 'block' });
+        css(hint, { display: 'block' });
+        return;
+      }
+      mine.finish({ ...area, windowWidth: window.innerWidth, windowHeight: window.innerHeight });
+    }, options);
+    host.addEventListener('contextmenu', (event) => event.preventDefault(), options);
+    const block = (event) => event.preventDefault();
+    window.addEventListener('wheel', block, options);
+    window.addEventListener('touchmove', block, options);
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') cancelSelection();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, options);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) cancelSelection();
+    }, options);
+
+    document.documentElement.append(host);
+    try {
+      host.showPopover();
+    } catch {
+      // The z-index has to do.
+    }
+
+    try {
+      return await done;
+    } finally {
+      if (selection === mine) selection = null;
+      input.abort();
+      host.remove();
+      await nextPaint(); // off the screen before it is captured
+    }
+  }
+
+  function cancelSelection() {
+    selection?.cancel();
+  }
+
   // ----------------------------------------------------------------- toast
 
   /** Removes a toast that is still showing, so that it is not in the next capture. */
@@ -423,7 +556,11 @@
 
   // ------------------------------------------------------------- entry point
 
-  const functions = { prepare, scrollTo, showMark, restore, clearToast, showToast };
+  const functions = { prepare, scrollTo, showMark, restore, select, cancelSelection, clearToast, showToast };
+
+  // An area still being selected through the copy injected before this one
+  // would be out of reach once that copy is replaced.
+  globalThis.clipPage?.call('cancelSelection', []).catch(() => {});
 
   globalThis.clipPage = {
     /** Chrome swallows exceptions thrown by injected code, so return them instead. */

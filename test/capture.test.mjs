@@ -27,6 +27,7 @@ const ORIGIN = 'https://clip.test'; // never resolved: every request is answered
 const DEVICE_SCALE = Number(process.env.CLIP_TEST_DEVICE_SCALE ?? 2); // 2 = Retina, 1 = ordinary display
 const TIMEOUT = { timeout: 90_000 };
 const TOAST = '[data-clip-toast]';
+const SELECT = '[data-clip-select]';
 
 let context;
 let worker;
@@ -153,15 +154,34 @@ async function capture(page) {
   return outcome();
 }
 
-/** Runs the "capture the visible area" shortcut. Press the button first: only a real press grants activeTab. */
-async function captureVisible() {
+/** Runs a shortcut on the tab in front, without waiting for the capture. Press the button first: only a real press grants activeTab. */
+async function runCommand(command) {
   await waitUntil(() => worker.evaluate(() => !busy));
-  await worker.evaluate(async () => {
+  await worker.evaluate(async (command) => {
     globalThis.testOutcome = null;
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    chrome.commands.onCommand.dispatch('capture-visible', tab);
-  });
+    chrome.commands.onCommand.dispatch(command, tab);
+  }, command);
+}
+
+/** Runs the "capture the visible area" shortcut. */
+async function captureVisible() {
+  await runCommand('capture-visible');
   return outcome();
+}
+
+/** Runs the "select an area" shortcut and waits until the page is ready for the drag. */
+async function startSelection(page) {
+  await runCommand('capture-selection');
+  await waitUntil(() => page.locator(SELECT).count());
+}
+
+/** Drags with the mouse, in CSS pixels of the window. */
+async function drag(page, from, to) {
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(...to, { steps: 6 });
+  await page.mouse.up();
 }
 
 /** How long captures may wait for Chrome's rate limit: Infinity for exact screens only, 0 for as few as possible. */
@@ -721,6 +741,116 @@ describe('visible area', () => {
   });
 });
 
+describe('selected area', () => {
+  test('captures the area dragged over, without the overlay', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`, { scrollY: 900 });
+    await capture(page);
+    await startSelection(page);
+
+    await page.mouse.click(50, 300);
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator(SELECT).count(), 1, 'a click is not a selection: the overlay stays');
+    assert.equal(await worker.evaluate(() => globalThis.testOutcome), null, 'nothing was captured yet');
+
+    // Clear of the header's text, which runs along its left side.
+    await drag(page, [400, 20], [600, 220]);
+    const result = await outcome();
+    assert.equal(result.ok, true, result.reason);
+    assert.equal(await page.locator(SELECT).count(), 0, 'the overlay is gone');
+    const image = await inspectClipboardImage(page, { cssWidth: 200 });
+    assert.deepEqual(image.types, ['image/png']);
+    assert.deepEqual([image.width, image.height], [200 * DEVICE_SCALE, 200 * DEVICE_SCALE]);
+    assert.deepEqual([result.width, result.height], [image.width, image.height]);
+    // The window shows the first section under the 60 px fixed header. Any
+    // shade of the overlay left in the picture would change these colors.
+    assert.deepEqual(image.runs, [
+      { color: HEADER_COLOR, top: 0, height: 40 },
+      { color: SECTION_COLORS[0], top: 40, height: 160 },
+    ]);
+    assert.equal(result.badge, '✓');
+    assert.match(result.tooltip, /^Clip: Copied to the clipboard\. Selected area, \d+ × \d+ px$/);
+    assert.equal(await page.evaluate(() => Math.round(scrollY)), 900, 'the page did not move');
+    await page.close();
+  });
+
+  test('takes a drag in any direction', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`, { scrollY: 900 });
+    await capture(page);
+    await startSelection(page);
+    await drag(page, [600, 220], [400, 120]);
+    const result = await outcome();
+    assert.equal(result.ok, true, result.reason);
+    const image = await inspectClipboardImage(page, { cssWidth: 200 });
+    assert.deepEqual([image.width, image.height], [200 * DEVICE_SCALE, 100 * DEVICE_SCALE]);
+    assert.deepEqual(image.runs, [{ color: SECTION_COLORS[0], top: 0, height: 100 }]);
+    await page.close();
+  });
+
+  test('Esc cancels and takes the overlay away', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`);
+    await capture(page);
+    await startSelection(page);
+    await page.keyboard.press('Escape');
+    const result = await outcome();
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /Canceled/);
+    assert.equal(await page.locator(SELECT).count(), 0);
+    await waitUntil(() => worker.evaluate(() => !busy));
+    await page.close();
+  });
+
+  test('pressing the button again cancels instead of waiting for a drag', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`);
+    await capture(page);
+    await startSelection(page);
+    await press(page);
+    const result = await outcome();
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /Canceled/);
+    assert.equal(await page.locator(SELECT).count(), 0);
+    await waitUntil(() => worker.evaluate(() => !busy));
+    await page.close();
+  });
+
+  test('says so on a browser page, where it cannot select', TIMEOUT, async () => {
+    const page = await openPage('chrome://version');
+    await capture(page);
+    await runCommand('capture-selection');
+    const result = await outcome();
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /Try capturing the visible area/);
+    await page.close();
+  });
+
+  test('turns the selection into pixels of the screen, at any scale', TIMEOUT, async () => {
+    const results = await worker.evaluate(() => {
+      const attempt = (...args) => {
+        try {
+          return selectionInPixels(...args);
+        } catch (error) {
+          return error.message;
+        }
+      };
+      return [
+        // Retina
+        attempt({ left: 10, top: 20, width: 100, height: 50, windowWidth: 1280 }, 2560, 1428),
+        // Retina at 125% zoom: 2.5 pixels to a CSS pixel
+        attempt({ left: 10, top: 1, width: 100.4, height: 3, windowWidth: 1024 }, 2560, 1785),
+        // Dragged past the edges of the window
+        attempt({ left: -5, top: 700, width: 2000, height: 100, windowWidth: 1280 }, 2560, 1428),
+        // Less than a pixel
+        attempt({ left: 10, top: 10, width: 0.1, height: 50, windowWidth: 1280 }, 1280, 714),
+      ];
+    });
+    assert.deepEqual(results, [
+      { left: 20, top: 40, width: 200, height: 100 },
+      { left: 25, top: 3, width: 251, height: 7 },
+      { left: 0, top: 1400, width: 2560, height: 28 },
+      'The selected area is empty.',
+    ]);
+  });
+});
+
 describe('telling the user', () => {
   test('shows a toast and a check mark after a capture, and takes both away', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
@@ -754,6 +884,11 @@ describe('manifest', () => {
     const commands = await worker.evaluate(() => chrome.commands.getAll());
     const shortcuts = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
     const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
-    assert.deepEqual(shortcuts, { _execute_action: keys[0], 'capture-visible': keys[1] });
+    assert.deepEqual(Object.keys(shortcuts).sort(), ['_execute_action', 'capture-selection', 'capture-visible']);
+    assert.equal(shortcuts._execute_action, keys[0]);
+    assert.equal(shortcuts['capture-visible'], keys[1]);
+    // On a Mac, Shift+Command+3 and 4 belong to the system's own screenshots,
+    // so selecting an area comes without a shortcut. One can be set by hand.
+    assert.ok(!shortcuts['capture-selection'], `no shortcut for selecting (got ${shortcuts['capture-selection']})`);
   });
 });
