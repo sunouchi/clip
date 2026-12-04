@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { chromium } from 'playwright';
 import {
   BAR_COLOR, CARD_COLOR, FOOTER_COLOR, HEADER_COLOR, REVEAL_COLOR, SECTION_COLORS, STICKY_COLOR,
@@ -162,6 +163,53 @@ async function captureVisible() {
     chrome.commands.onCommand.dispatch('capture-visible', tab);
   });
   return outcome();
+}
+
+/**
+ * Runs the "save the full page as a PDF" shortcut, and returns how it went
+ * and the PDF that was handed to Chrome. Press the button first: only a real
+ * press grants activeTab.
+ */
+async function saveAsPdf() {
+  await waitUntil(() => worker.evaluate(() => !busy));
+  await worker.evaluate(async () => {
+    globalThis.testOutcome = null;
+    globalThis.testPdf = null;
+    globalThis.originalSavePdf ??= savePdf;
+    globalThis.savePdf = async (pdf, filename) => {
+      globalThis.testPdf = { base64: bytesToBase64(new Uint8Array(await pdf.arrayBuffer())), filename };
+      return globalThis.originalSavePdf(pdf, filename);
+    };
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    chrome.commands.onCommand.dispatch('save-pdf', tab);
+  });
+  const result = await outcome();
+  const saved = await worker.evaluate(() => globalThis.testPdf);
+  return { result, pdf: saved && { bytes: Buffer.from(saved.base64, 'base64'), filename: saved.filename } };
+}
+
+/** Reads the image and the page sizes out of a PDF that Clip wrote. */
+function readPdfImage(bytes) {
+  const text = bytes.toString('latin1');
+  const found = /\/Subtype \/Image ([^]*?) >>\nstream\n/.exec(text);
+  assert.ok(found, 'the PDF has an image');
+  const number = (name) => Number(new RegExp(`/${name} (\\d+)`).exec(found[1])[1]);
+  const [width, height, length] = [number('Width'), number('Height'), number('Length')];
+  const dataAt = found.index + found[0].length;
+  const raw = zlib.inflateSync(bytes.subarray(dataAt, dataAt + length));
+  // Undo the "Up" filter that every row was written with.
+  const row = width * 3;
+  const pixels = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y++) {
+    assert.equal(raw[y * (row + 1)], 2);
+    for (let x = 0; x < row; x++) {
+      pixels[y * row + x] = raw[y * (row + 1) + 1 + x] + (y ? pixels[(y - 1) * row + x] : 0);
+    }
+  }
+  const colorAt = (x, y) => '#' + [0, 1, 2]
+    .map((c) => pixels[y * row + x * 3 + c].toString(16).padStart(2, '0')).join('');
+  const pages = [...text.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  return { width, height, colorAt, pages };
 }
 
 /** How long captures may wait for Chrome's rate limit: Infinity for exact screens only, 0 for as few as possible. */
@@ -721,6 +769,63 @@ describe('visible area', () => {
   });
 });
 
+describe('saving as a PDF', () => {
+  before(() => setExactMs(Infinity));
+  after(() => setExactMs(2500));
+
+  test('saves the full page as a PDF that looks as it did on screen', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=6`, { scrollY: 900 });
+    await capture(page); // only a real press grants activeTab
+    const expected = await measureSectionsPage(page);
+    const { result, pdf } = await saveAsPdf();
+    assert.equal(result.ok, true, `saving failed: ${result.reason}`);
+    assert.equal(result.complete, true);
+    assert.equal(result.badge, '✓');
+    assert.match(result.tooltip, /^Clip: Saved as a PDF\. Full page, \d+ × \d+ px$/);
+    assert.match(pdf.filename, /^Clip test page \(6 sections\) \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.pdf$/);
+
+    const image = readPdfImage(pdf.bytes);
+    assert.deepEqual([image.width, image.height], [result.width, result.height]);
+    const scale = image.width / expected.cssWidth;
+    assert.equal(scale, DEVICE_SCALE, 'the image has every pixel of the screen');
+    assert.ok(Math.abs(image.height / scale - expected.cssHeight) <= 1, 'the image is as tall as the page');
+    assert.equal(image.colorAt(image.width - Math.round(60 * scale), Math.round(30 * scale)), HEADER_COLOR,
+      'the image starts with the header, without the toast of the earlier capture');
+    assert.equal(image.colorAt(Math.round(20 * scale), image.height - Math.round(10 * scale)), FOOTER_COLOR,
+      'the image ends with the footer');
+    const wrong = expected.sectionCenters
+      .map((y, i) => ({ section: i, is: image.colorAt(Math.round(20 * scale), Math.round(y * scale)),
+        shouldBe: SECTION_COLORS[i % SECTION_COLORS.length] }))
+      .filter(({ is, shouldBe }) => is !== shouldBe);
+    assert.deepEqual(wrong, [], 'every section is where it should be');
+
+    assert.equal(image.pages.length, 1, 'a page this long fits on one PDF page');
+    const [pageWidth, pageHeight] = image.pages[0];
+    assert.ok(Math.abs(pageWidth - expected.cssWidth * 0.75) < 0.01, `the PDF page is ${pageWidth} pt wide`);
+    assert.ok(Math.abs(pageHeight - expected.cssHeight * 0.75) <= 1, `the PDF page is ${pageHeight} pt tall`);
+
+    const download = await worker.evaluate(async () => {
+      const [item] = await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 });
+      return item && { state: item.state, bytes: item.bytesReceived };
+    });
+    assert.deepEqual(download, { state: 'complete', bytes: pdf.bytes.length }, 'Chrome saved all of it');
+    assert.equal(await page.evaluate(() => Math.round(scrollY)), 900, 'the scroll position is restored');
+    await assertNothingLeftBehind(page);
+    await page.close();
+  });
+
+  test('says so when the page cannot be saved', TIMEOUT, async () => {
+    const page = await openPage('chrome://version');
+    await capture(page);
+    const { result, pdf } = await saveAsPdf();
+    assert.equal(result.ok, false);
+    assert.equal(result.badge, '!');
+    assert.match(result.tooltip, /^Clip: Could not save this page as a PDF\. /);
+    assert.equal(pdf, null, 'nothing was saved');
+    await page.close();
+  });
+});
+
 describe('telling the user', () => {
   test('shows a toast and a check mark after a capture, and takes both away', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
@@ -746,7 +851,8 @@ describe('telling the user', () => {
 describe('manifest', () => {
   test('does not use the debugger, and asks for nothing more than it needs', TIMEOUT, async () => {
     const { permissions, host_permissions: hosts } = await worker.evaluate(() => chrome.runtime.getManifest());
-    assert.deepEqual(permissions, ['activeTab', 'scripting', 'clipboardWrite', 'contextMenus', 'tabCapture', 'offscreen']);
+    assert.deepEqual(permissions,
+      ['activeTab', 'scripting', 'clipboardWrite', 'contextMenus', 'tabCapture', 'offscreen', 'downloads']);
     assert.equal(hosts, undefined);
   });
 
@@ -754,6 +860,7 @@ describe('manifest', () => {
     const commands = await worker.evaluate(() => chrome.commands.getAll());
     const shortcuts = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
     const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
-    assert.deepEqual(shortcuts, { _execute_action: keys[0], 'capture-visible': keys[1] });
+    // Saving as a PDF is not for every day: no shortcut until the user sets one.
+    assert.deepEqual(shortcuts, { _execute_action: keys[0], 'capture-visible': keys[1], 'save-pdf': '' });
   });
 });

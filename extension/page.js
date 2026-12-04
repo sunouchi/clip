@@ -65,6 +65,7 @@
       width: scroller().clientWidth,
       height: scroller().scrollHeight,
       scale: window.devicePixelRatio,
+      title: document.title, // to name a saved PDF after
     };
   }
 
