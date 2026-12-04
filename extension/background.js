@@ -11,12 +11,12 @@
  * and version 0.1 did that. But Chrome then shows a "started debugging this
  * browser" bar on every capture, and extensions cannot hide it.
  *
- * Nothing leaves the browser. No network requests, no storage.
+ * Nothing leaves the browser. No network requests. The only thing stored is
+ * what the toolbar button does (see actions.js), in chrome.storage.local.
  */
 
-importScripts('yuv.js');
+importScripts('yuv.js', 'actions.js');
 
-const DEFAULT_TITLE = chrome.runtime.getManifest().action.default_title;
 const BADGE_MS = 2500;
 
 /** Limits of a canvas in Chrome, and so of a joined image. */
@@ -50,24 +50,56 @@ const MAX_GROWTH = 1.5;
 /** Captures share one rate limit, so run one at a time. */
 let busy = false;
 
-chrome.action.onClicked.addListener((tab) => run(tab, 'full'));
+// The toolbar button, and its shortcut (_execute_action), capture the way
+// chosen on the options page.
+chrome.action.onClicked.addListener(async (tab) => run(tab, await getButtonAction()));
+
+/** Shortcuts that always capture the same way, whatever the button does. */
+const COMMANDS = { 'capture-full': 'full-clipboard', 'capture-visible': 'visible-clipboard' };
 
 chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === 'capture-visible') run(tab, 'visible');
+  const action = actionById(COMMANDS[command]);
+  if (action) run(tab, action);
 });
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'full', title: 'Capture the full page', contexts: ['action'] });
-    chrome.contextMenus.create({ id: 'visible', title: 'Capture the visible area', contexts: ['action'] });
+    for (const { id, title } of ACTIONS) chrome.contextMenus.create({ id, title, contexts: ['action'] });
   });
 });
 
-chrome.contextMenus.onClicked.addListener((info, tab) => run(tab, info.menuItemId));
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const action = actionById(info.menuItemId);
+  if (action) run(tab, action);
+});
 
-/** Captures the tab, puts the image on the clipboard and tells the user how it went. */
-async function run(tab, mode) {
+/** What the toolbar button does, as chosen on the options page. */
+async function getButtonAction() {
+  const stored = await chrome.storage.local.get(BUTTON_KEY).catch(() => ({}));
+  return buttonAction(stored);
+}
+
+/**
+ * Has the tooltip of the toolbar button say what it does. Tabs that had a
+ * capture have a tooltip of their own, so those are updated too.
+ */
+async function updateButtonTitle() {
+  const title = buttonTitle(await getButtonAction());
+  await chrome.action.setTitle({ title }).catch(() => {});
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  await Promise.all(tabs.map(({ id }) => chrome.action.setTitle({ tabId: id, title }).catch(() => {})));
+}
+
+chrome.runtime.onStartup.addListener(updateButtonTitle);
+chrome.runtime.onInstalled.addListener(updateButtonTitle);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && BUTTON_KEY in changes) updateButtonTitle();
+});
+
+/** Captures the tab, puts the image where the action says and tells the user how it went. */
+async function run(tab, action) {
   if (tab?.id === undefined || busy) return;
+  const mode = action.area;
   busy = true;
   const startedAt = performance.now();
   try {
@@ -504,10 +536,10 @@ async function report(tab, outcome) {
     return; // The tab was closed while we were capturing.
   }
   await toasted;
-  setTimeout(() => {
+  setTimeout(async () => {
     if (busy) return; // another capture is using the badge
     chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
-    if (outcome.ok) chrome.action.setTitle({ tabId, title: DEFAULT_TITLE }).catch(() => {});
+    if (outcome.ok) chrome.action.setTitle({ tabId, title: buttonTitle(await getButtonAction()) }).catch(() => {});
   }, BADGE_MS);
 }
 

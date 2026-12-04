@@ -743,10 +743,143 @@ describe('telling the user', () => {
   });
 });
 
+describe('options', () => {
+  const chooseForButton = (area, output) =>
+    worker.evaluate(({ area, output }) => chrome.storage.local.set({ button: { area, output } }), { area, output });
+  const forgetChoice = () => worker.evaluate(() => chrome.storage.local.clear());
+  const buttonTooltip = () => worker.evaluate(() => chrome.action.getTitle({}));
+
+  after(forgetChoice);
+
+  test('the toolbar button captures the full page to the clipboard at first', TIMEOUT, async () => {
+    await forgetChoice();
+    const page = await openPage(`${ORIGIN}/?sections=3`);
+    const result = await capture(page);
+    assert.equal(result.ok, true, result.reason);
+    assert.equal(result.mode, 'full');
+    await waitUntil(async () => (await buttonTooltip()) === 'Clip: capture the full page to the clipboard');
+    await page.close();
+  });
+
+  test('the toolbar button captures the way chosen, and its tooltip says so', TIMEOUT, async () => {
+    await chooseForButton('visible', 'clipboard');
+    try {
+      await waitUntil(async () => (await buttonTooltip()) === 'Clip: capture the visible area to the clipboard');
+      const page = await openPage(`${ORIGIN}/?sections=3`, { scrollY: 900 });
+      const result = await capture(page);
+      assert.equal(result.ok, true, result.reason);
+      assert.equal(result.mode, 'visible');
+      const expected = await page.evaluate(() => ({ cssWidth: innerWidth, cssHeight: innerHeight }));
+      const image = await inspectClipboardImage(page, expected);
+      assert.deepEqual([image.width, image.height], [expected.cssWidth * DEVICE_SCALE, expected.cssHeight * DEVICE_SCALE]);
+      assert.equal(await page.evaluate(() => Math.round(scrollY)), 900, 'the page did not move');
+      await page.close();
+    } finally {
+      await forgetChoice();
+    }
+  });
+
+  test('ignores a choice it does not know and captures the full page', TIMEOUT, async () => {
+    await chooseForButton('visible', 'printer');
+    try {
+      const page = await openPage(`${ORIGIN}/?sections=3`);
+      const result = await capture(page);
+      assert.equal(result.ok, true, result.reason);
+      assert.equal(result.mode, 'full');
+      await page.close();
+    } finally {
+      await forgetChoice();
+    }
+  });
+
+  test('every way is in the menu of the toolbar button, whatever the button does', TIMEOUT, async () => {
+    await chooseForButton('visible', 'clipboard');
+    try {
+      const page = await openPage(`${ORIGIN}/?sections=3`);
+      await capture(page); // only a real press grants activeTab
+      const ids = await worker.evaluate(() => ACTIONS.map(({ id }) => id));
+      assert.deepEqual(ids, ['full-clipboard', 'visible-clipboard']);
+      const modes = [];
+      for (const id of ids) {
+        await waitUntil(() => worker.evaluate(() => !busy));
+        await worker.evaluate(async (menuItemId) => {
+          globalThis.testOutcome = null;
+          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          chrome.contextMenus.onClicked.dispatch({ menuItemId }, tab);
+        }, id);
+        const result = await outcome();
+        assert.equal(result.ok, true, result.reason);
+        modes.push(result.mode);
+      }
+      assert.deepEqual(modes, ['full', 'visible']);
+      await page.close();
+    } finally {
+      await forgetChoice();
+    }
+  });
+
+  test('the shortcuts for one way stay with that way when the button does another', TIMEOUT, async () => {
+    await chooseForButton('visible', 'clipboard');
+    try {
+      const page = await openPage(`${ORIGIN}/?sections=3`);
+      await capture(page);
+      const modes = [];
+      for (const command of ['capture-full', 'capture-visible']) {
+        await waitUntil(() => worker.evaluate(() => !busy));
+        await worker.evaluate(async (command) => {
+          globalThis.testOutcome = null;
+          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          chrome.commands.onCommand.dispatch(command, tab);
+        }, command);
+        modes.push((await outcome()).mode);
+      }
+      assert.deepEqual(modes, ['full', 'visible']);
+      await page.close();
+    } finally {
+      await forgetChoice();
+    }
+  });
+
+  test('the options page saves the choice for the button and shows the shortcuts', TIMEOUT, async () => {
+    await forgetChoice();
+    const id = new URL(worker.url()).host;
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${id}/options.html`);
+    const radios = page.locator('input[name="button"]');
+    await waitUntil(async () => (await radios.count()) === 2);
+    assert.equal(await page.locator('input[value="full-clipboard"]').isChecked(), true, 'the default is chosen');
+
+    await page.locator('input[value="visible-clipboard"]').check();
+    await waitUntil(() => worker.evaluate(async () =>
+      (await chrome.storage.local.get('button')).button?.area === 'visible'));
+    assert.deepEqual(await worker.evaluate(async () => (await chrome.storage.local.get('button')).button),
+      { area: 'visible', output: 'clipboard' });
+    await waitUntil(async () => (await page.locator('#saved').textContent()) === 'Saved.');
+
+    // Opened again, it shows what was chosen.
+    await page.reload();
+    await waitUntil(() => page.locator('input[value="visible-clipboard"]').isChecked());
+
+    const rows = page.locator('#shortcuts tr');
+    await waitUntil(async () => (await rows.count()) === 3);
+    const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
+    assert.equal(await page.locator('[data-command="_execute_action"] kbd').textContent(), keys[0]);
+    assert.equal(await page.locator('[data-command="capture-visible"] kbd').textContent(), keys[1]);
+    assert.equal(await page.locator('[data-command="capture-full"] td').textContent(), 'Not set');
+
+    await page.locator('#change-shortcuts').click();
+    await waitUntil(() => context.pages().some((other) => other.url() === 'chrome://extensions/shortcuts'));
+    for (const other of context.pages()) if (other.url().startsWith('chrome://extensions')) await other.close();
+    await page.close();
+    await forgetChoice();
+  });
+});
+
 describe('manifest', () => {
   test('does not use the debugger, and asks for nothing more than it needs', TIMEOUT, async () => {
     const { permissions, host_permissions: hosts } = await worker.evaluate(() => chrome.runtime.getManifest());
-    assert.deepEqual(permissions, ['activeTab', 'scripting', 'clipboardWrite', 'contextMenus', 'tabCapture', 'offscreen']);
+    assert.deepEqual(permissions,
+      ['activeTab', 'scripting', 'clipboardWrite', 'contextMenus', 'tabCapture', 'offscreen', 'storage']);
     assert.equal(hosts, undefined);
   });
 
@@ -754,6 +887,16 @@ describe('manifest', () => {
     const commands = await worker.evaluate(() => chrome.commands.getAll());
     const shortcuts = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
     const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
-    assert.deepEqual(shortcuts, { _execute_action: keys[0], 'capture-visible': keys[1] });
+    // Capturing the full page whatever the button does has no key at first:
+    // ⇧⌘3 and ⇧⌘4 are kept free.
+    assert.deepEqual(shortcuts, { _execute_action: keys[0], 'capture-visible': keys[1], 'capture-full': '' });
+  });
+
+  test('its tooltip at first matches what the button does at first', TIMEOUT, async () => {
+    const { manifestTitle, title } = await worker.evaluate(() => ({
+      manifestTitle: chrome.runtime.getManifest().action.default_title,
+      title: buttonTitle(DEFAULT_ACTION),
+    }));
+    assert.equal(manifestTitle, title);
   });
 });
