@@ -164,6 +164,30 @@ async function captureVisible() {
   return outcome();
 }
 
+/**
+ * Runs a command that saves to a file, like 'save-full-png', and returns how
+ * it went, with the name and the bytes of the file. Press the button first:
+ * only a real press grants activeTab.
+ */
+async function save(page, command) {
+  await waitUntil(() => worker.evaluate(() => !busy));
+  const download = page.waitForEvent('download', { timeout: 80_000 });
+  download.catch(() => {}); // not every test expects one
+  await worker.evaluate(async (command) => {
+    globalThis.testOutcome = null;
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    chrome.commands.onCommand.dispatch(command, tab);
+  }, command);
+  const result = await outcome();
+  if (!result.ok) return { result };
+  const file = await download;
+  return { result, name: file.suggestedFilename(), bytes: fs.readFileSync(await file.path()) };
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
+const startsWith = (bytes, signature) => signature.every((byte, i) => bytes[i] === byte);
+
 /** How long captures may wait for Chrome's rate limit: Infinity for exact screens only, 0 for as few as possible. */
 function setExactMs(ms) {
   return worker.evaluate((ms) => { limits.exactMs = ms; }, ms);
@@ -182,9 +206,26 @@ function measureSectionsPage(page) {
 
 /** Reads the PNG on the clipboard and reports what is in it. Runs in the page. */
 function inspectClipboardImage(page, expected) {
-  return page.evaluate(async (expected) => {
-    const [item] = await navigator.clipboard.read();
-    const bitmap = await createImageBitmap(await item.getType('image/png'));
+  return inspectImage(page, expected, null);
+}
+
+/** Reads a saved image file and reports what is in it. Runs in the page. */
+function inspectImageFile(page, expected, bytes) {
+  return inspectImage(page, expected, bytes.toString('base64'));
+}
+
+function inspectImage(page, expected, file) {
+  return page.evaluate(async ({ expected, file }) => {
+    let blob;
+    let types = [];
+    if (file) {
+      blob = new Blob([Uint8Array.fromBase64(file)]);
+    } else {
+      const [item] = await navigator.clipboard.read();
+      types = item.types;
+      blob = await item.getType('image/png');
+    }
+    const bitmap = await createImageBitmap(blob);
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext('2d', { willReadFrequently: true });
     context.drawImage(bitmap, 0, 0);
@@ -204,7 +245,7 @@ function inspectClipboardImage(page, expected) {
       else runs.push({ color, start: y, end: y + 1 });
     }
     return {
-      types: item.types,
+      types,
       width: bitmap.width,
       height: bitmap.height,
       scale,
@@ -214,7 +255,7 @@ function inspectClipboardImage(page, expected) {
       bottomColor: colorAt(Math.round(20 * scale), bitmap.height - Math.round(10 * scale)),
       sectionColors: (expected.sectionCenters ?? []).map((y) => colorAt(Math.round(20 * scale), Math.round(y * scale))),
     };
-  }, expected);
+  }, { expected, file });
 }
 
 /** The places where a color shows up down the left edge of the image. */
@@ -721,6 +762,99 @@ describe('visible area', () => {
   });
 });
 
+describe('saving to a file', () => {
+  const STAMP = '\\d{4}-\\d{2}-\\d{2} \\d{2}\\.\\d{2}\\.\\d{2}';
+  const JPEG_CLOSE = 8; // JPEG shifts colors a little, most of all near edges
+
+  test('saves the full page as a PNG file named after the page', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`);
+    await capture(page); // grants activeTab, as opening the menu on the button does
+    const expected = await measureSectionsPage(page);
+    const { result, name, bytes } = await save(page, 'save-full-png');
+    assert.equal(result.ok, true, result.reason);
+    assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.png$`));
+    assert.equal(result.file, name);
+    assert.match(result.tooltip, /^Clip: Saved as PNG\. Full page, \d+ × \d+ px$/);
+    assert.ok(startsWith(bytes, PNG_SIGNATURE), 'the file is a PNG');
+
+    const image = await inspectImageFile(page, expected, bytes);
+    assert.deepEqual([image.width, image.height], [result.width, result.height]);
+    assert.deepEqual(placesOf(image, HEADER_COLOR).map(({ top }) => top), [0], 'the fixed header appears once, at the top');
+    assert.equal(image.topRightColor, HEADER_COLOR, 'the toast of the earlier capture is not in the image');
+    assert.equal(image.bottomColor, FOOTER_COLOR, 'the image ends with the footer');
+    assert.deepEqual(image.sectionColors, expected.sectionCenters.map((_, i) => SECTION_COLORS[i % SECTION_COLORS.length]));
+    assert.ok(Math.abs(image.height / image.scale - expected.cssHeight) <= 1, 'the image is as tall as the page');
+    await page.close();
+  });
+
+  test('saves the full page as a JPEG file', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`);
+    await capture(page);
+    const expected = await measureSectionsPage(page);
+    const { result, name, bytes } = await save(page, 'save-full-jpeg');
+    assert.equal(result.ok, true, result.reason);
+    assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.jpg$`));
+    assert.match(result.tooltip, /^Clip: Saved as JPEG\. Full page, \d+ × \d+ px$/);
+    assert.ok(startsWith(bytes, JPEG_SIGNATURE), 'the file is a JPEG');
+
+    const image = await inspectImageFile(page, expected, bytes);
+    assert.deepEqual([image.width, image.height], [result.width, result.height]);
+    assert.ok(difference(image.bottomColor, FOOTER_COLOR) <= JPEG_CLOSE, `the image ends with the footer (${image.bottomColor})`);
+    const wrong = expected.sectionCenters
+      .map((_, i) => ({ section: i, is: image.sectionColors[i], shouldBe: SECTION_COLORS[i % SECTION_COLORS.length] }))
+      .filter(({ is, shouldBe }) => difference(is, shouldBe) > JPEG_CLOSE);
+    assert.deepEqual(wrong, [], 'every section is where it should be');
+    await page.close();
+  });
+
+  test('saves the visible area as a JPEG file, and leaves the clipboard alone', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`, { scrollY: 900 });
+    await capture(page);
+    const expected = await page.evaluate(() => ({ cssWidth: innerWidth, cssHeight: innerHeight }));
+    const copied = await inspectClipboardImage(page, expected);
+    const { result, name, bytes } = await save(page, 'save-visible-jpeg');
+    assert.equal(result.ok, true, result.reason);
+    assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.jpg$`));
+    assert.match(result.tooltip, /^Clip: Saved as JPEG\. Visible area, \d+ × \d+ px$/);
+    assert.ok(startsWith(bytes, JPEG_SIGNATURE), 'the file is a JPEG');
+
+    const image = await inspectImageFile(page, expected, bytes);
+    assert.deepEqual([image.width, image.height], [expected.cssWidth * DEVICE_SCALE, expected.cssHeight * DEVICE_SCALE]);
+    assert.equal(await page.evaluate(() => Math.round(scrollY)), 900, 'the page did not move');
+    const stillCopied = await inspectClipboardImage(page, expected);
+    assert.deepEqual([stillCopied.width, stillCopied.height], [copied.width, copied.height],
+      'the clipboard still holds the full page copied before');
+    await page.close();
+  });
+
+  test('says so on a page that extensions may not touch', TIMEOUT, async () => {
+    const page = await openPage('chrome://version');
+    await capture(page);
+    const { result } = await save(page, 'save-visible-png');
+    assert.equal(result.ok, false);
+    assert.equal(result.badge, '!');
+    assert.match(result.reason, /does not let extensions save files from this page/);
+    await page.close();
+  });
+
+  test('knows what each menu item and command asks for', TIMEOUT, async () => {
+    const ids = ['full', 'visible', 'capture-visible', 'save-full-png', 'save-full-jpeg', 'save-visible-png',
+      'save-visible-jpeg', 'save-full', 'save-full-gif'];
+    const actions = await worker.evaluate((ids) => ids.map((id) => actionFor(id)), ids);
+    assert.deepEqual(actions, [
+      { mode: 'full', save: null },
+      { mode: 'visible', save: null },
+      { mode: 'visible', save: null },
+      { mode: 'full', save: 'image/png' },
+      { mode: 'full', save: 'image/jpeg' },
+      { mode: 'visible', save: 'image/png' },
+      { mode: 'visible', save: 'image/jpeg' },
+      null, // a submenu, not something to do
+      null,
+    ]);
+  });
+});
+
 describe('telling the user', () => {
   test('shows a toast and a check mark after a capture, and takes both away', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
@@ -754,6 +888,15 @@ describe('manifest', () => {
     const commands = await worker.evaluate(() => chrome.commands.getAll());
     const shortcuts = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
     const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
-    assert.deepEqual(shortcuts, { _execute_action: keys[0], 'capture-visible': keys[1] });
+    // Saving has no keys of its own (macOS keeps ⇧⌘3 and ⇧⌘4 for its screenshots);
+    // users can set them at chrome://extensions/shortcuts.
+    assert.deepEqual(shortcuts, {
+      _execute_action: keys[0],
+      'capture-visible': keys[1],
+      'save-full-png': '',
+      'save-full-jpeg': '',
+      'save-visible-png': '',
+      'save-visible-jpeg': '',
+    });
   });
 });
