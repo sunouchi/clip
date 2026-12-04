@@ -17,8 +17,18 @@ Press the toolbar button and the whole page, including everything below the fold
 
 Both are also in the menu you get by right-clicking the toolbar button. Press `Esc` to cancel a capture. `Command+Shift+3` and `Command+Shift+4` are kept free for functions to come.
 
-- **A flash and a green check mark** mean the image is on the clipboard.
+- **A flash and a green check mark** mean the image is on the clipboard, or saved.
 - **A red exclamation mark** means the capture failed, with the reason next to it. On pages that Chrome does not let extensions touch, there is only the mark on the toolbar button; hover over it to read why.
+
+### Save to a file
+
+To save the image as a file instead, right-click the toolbar button and choose **Save the full page as** or **Save the visible area as**, then **PNG** or **JPEG**. The file goes to Chrome's downloads folder, or Chrome asks where to put it if you have told it to ask. Your clipboard is left alone.
+
+Files are named after the page and the time of the capture, like `Example Domain 2026-11-25 14.30.05.png`. JPEG files end in `.jpg` and are saved at quality 92 of 100.
+
+Saving has no shortcut of its own, because macOS uses `Command+Shift+3` and `Command+Shift+4` for its own screenshots. You can give each of the four ways to save a shortcut at `chrome://extensions/shortcuts`.
+
+Clip saves the file the way a download link on the page would, so it needs no permission to manage your downloads. That is also why it cannot save from `chrome://` pages and the Chrome Web Store; copy those to the clipboard instead.
 
 ## Install from source
 
@@ -71,12 +81,12 @@ On a made-up page with text, cards, buttons and noisy pictures (22 screens, 15 o
 | Permission | What for |
 | --- | --- |
 | `activeTab` | Capturing the tab you are on, only when you press the button or a shortcut |
-| `scripting` | Scrolling that tab and showing the result in it |
+| `scripting` | Scrolling that tab, showing the result in it, and saving the image to a file from it |
 | `clipboardWrite` | Putting the image on the clipboard |
 | `contextMenus` | The menu on the toolbar button |
 | `tabCapture`, `offscreen` | Filming that tab, without sound, while a long page is captured. Chrome may mark the tab as being captured for those few seconds |
 
-Nothing is recorded: video frames go straight into the image. It makes no network requests, stores nothing and collects nothing. The image goes to your clipboard and nowhere else.
+Nothing is recorded: video frames go straight into the image. It makes no network requests, stores nothing and collects nothing. The image goes to your clipboard, or to a file on your computer when you ask for one, and nowhere else.
 
 ## What it does not do yet
 
@@ -88,7 +98,7 @@ Nothing is recorded: video frames go straight into the image. It makes no networ
 - **Pages that scroll sideways.** Only the part as wide as the window is captured.
 - **Backgrounds fixed to the window** (`background-attachment: fixed`) repeat on every screen.
 
-Planned next: saving to a file (PNG or JPEG), and an options page.
+Planned next: an options page.
 
 ## Development
 
@@ -129,8 +139,18 @@ Screenshots can contain private information. Samples and test data in this repos
 
 どちらも、ツールバーのボタンを右クリックしたメニューにもあります。撮っている途中でやめるには、`Esc` を押します。`Command+Shift+3` と `Command+Shift+4` は、これから作る機能のために空けてあります。
 
-- **画面が光り、緑のチェックが出たら**、画像がクリップボードに入っています。
+- **画面が光り、緑のチェックが出たら**、画像がクリップボードに入っているか、保存できています。
 - **赤い「!」が出たら**、失敗です。理由が横に出ます。拡張機能が触れないページでは、ツールバーのボタンにだけ「!」が出ます。ボタンにカーソルを載せると、理由が読めます。
+
+#### ファイルに保存する
+
+画像をファイルとして保存するには、ツールバーのボタンを右クリックし、**Save the full page as**（ページ全体）か **Save the visible area as**（表示中の範囲）を選んでから、**PNG** か **JPEG** を選びます。ファイルは Chrome のダウンロードフォルダに入ります。Chrome で「保存する前に保存場所を確認する」を入れていれば、保存先を聞かれます。クリップボードの中身は変わりません。
+
+ファイル名は、ページのタイトルと撮った日時です（例: `Example Domain 2026-11-25 14.30.05.png`）。JPEG のファイルは `.jpg` で終わり、画質は 100 のうち 92 で保存します。
+
+保存には、決まったショートカットキーがありません。macOS が `Command+Shift+3` と `Command+Shift+4` を自分のスクリーンショットに使っているためです。4 通りの保存それぞれに、`chrome://extensions/shortcuts` でキーを割り当てられます。
+
+Clip は、ページの中のダウンロードのリンクを押したときと同じやり方で保存します。そのため、ダウンロードを管理する権限は要りません。その代わり、`chrome://` のページと Chrome ウェブストアからは保存できません。これらは、クリップボードにコピーしてください。
 
 ### ソースから入れる
 
@@ -183,12 +203,12 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 | 権限 | 使い道 |
 | --- | --- |
 | `activeTab` | いま開いているタブを撮る。ボタンかショートカットキーを押したときだけ |
-| `scripting` | そのタブをスクロールし、結果をその中に表示する |
+| `scripting` | そのタブをスクロールし、結果をその中に表示し、そこから画像をファイルに保存する |
 | `clipboardWrite` | 画像をクリップボードに入れる |
 | `contextMenus` | ツールバーのボタンのメニュー |
 | `tabCapture`・`offscreen` | 長いページを撮る間、そのタブを動画として取り込む（音は取らない）。その数秒間、Chrome がタブに取り込み中の印を付けることがある |
 
-録画はしません。動画のフレームは、そのまま画像になります。通信は一切しません。何も保存せず、何も集めません。画像はクリップボードに入るだけで、ほかのどこにも送られません。
+録画はしません。動画のフレームは、そのまま画像になります。通信は一切しません。何も保存せず、何も集めません。画像は、クリップボードか、頼まれたときはパソコンの中のファイルに入るだけで、ほかのどこにも送られません。
 
 ### まだできないこと
 
@@ -200,7 +220,7 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 - **横にスクロールするページ。** ウィンドウの幅の分だけが写ります。
 - **ウィンドウに固定された背景**（`background-attachment: fixed`）は、1 画面ごとにくり返し写ります。
 
-次に作る予定のもの: ファイル（PNG・JPEG）に保存する、設定ページ。
+次に作る予定のもの: 設定ページ。
 
 ### 開発
 
