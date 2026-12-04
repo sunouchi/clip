@@ -14,8 +14,13 @@ Press the toolbar button and the whole page, including everything below the fold
 | --- | --- | --- |
 | Capture the full page | Toolbar button, or `Command+Shift+1` | Toolbar button, or `Ctrl+Shift+1` |
 | Capture the visible area | `Command+Shift+2` | `Ctrl+Shift+2` |
+| Select an area and capture it | Menu only | Menu only |
 
-Both are also in the menu you get by right-clicking the toolbar button. Press `Esc` to cancel a capture. `Command+Shift+3` and `Command+Shift+4` are kept free for functions to come.
+All three are in the menu you get by right-clicking the toolbar button. Press `Esc` to cancel a capture. `Command+Shift+3` and `Command+Shift+4` are kept free for functions to come.
+
+To capture an area, drag over it. A click without dragging does nothing, so you can try again. `Esc`, or pressing the toolbar button, cancels. The area is of what is on screen; the page cannot be scrolled while you select. Selecting has no shortcut by default, because on a Mac `Shift+Command+3` and `4` are the system's own screenshots; you can give it one at `chrome://extensions/shortcuts`.
+
+macOS can already copy an area of the screen with `Control+Shift+Command+4`. Clip's area contains only the page, never windows or the pointer in front of it, at the page's own pixels, and works the same on Windows and Linux.
 
 - **A flash and a green check mark** mean the image is on the clipboard.
 - **A red exclamation mark** means the capture failed, with the reason next to it. On pages that Chrome does not let extensions touch, there is only the mark on the toolbar button; hover over it to read why.
@@ -126,8 +131,13 @@ Screenshots can contain private information. Samples and test data in this repos
 | --- | --- | --- |
 | ページ全体を撮る | ツールバーのボタン、または `Command+Shift+1` | ツールバーのボタン、または `Ctrl+Shift+1` |
 | 表示中の範囲だけを撮る | `Command+Shift+2` | `Ctrl+Shift+2` |
+| 範囲を選んで撮る | メニューのみ | メニューのみ |
 
-どちらも、ツールバーのボタンを右クリックしたメニューにもあります。撮っている途中でやめるには、`Esc` を押します。`Command+Shift+3` と `Command+Shift+4` は、これから作る機能のために空けてあります。
+3 つとも、ツールバーのボタンを右クリックしたメニューにあります。撮っている途中でやめるには、`Esc` を押します。`Command+Shift+3` と `Command+Shift+4` は、これから作る機能のために空けてあります。
+
+範囲を選ぶときは、撮りたいところをドラッグします。ドラッグせずにクリックしただけなら何も起きないので、選び直せます。`Esc` か、ツールバーのボタンを押すと、やめます。選べるのは画面に見えている範囲で、選んでいる間はページをスクロールできません。範囲を選ぶ機能には、はじめはショートカットキーがありません。Mac では `Shift+Command+3` と `4` が、システムのスクリーンショットに使われているためです。`chrome://extensions/shortcuts` で割り当てられます。
+
+macOS でも、`Control+Shift+Command+4` で画面の一部をクリップボードにコピーできます。Clip で撮ると、ページだけが写り、手前のウィンドウやカーソルは写りません。ページの画素のとおりに撮れ、Windows・Linux でも同じように使えます。
 
 - **画面が光り、緑のチェックが出たら**、画像がクリップボードに入っています。
 - **赤い「!」が出たら**、失敗です。理由が横に出ます。拡張機能が触れないページでは、ツールバーのボタンにだけ「!」が出ます。ボタンにカーソルを載せると、理由が読めます。

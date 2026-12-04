@@ -50,28 +50,44 @@ const MAX_GROWTH = 1.5;
 /** Captures share one rate limit, so run one at a time. */
 let busy = false;
 
+/** The tab in which the user is selecting an area, if any. */
+let selecting = null;
+
 chrome.action.onClicked.addListener((tab) => run(tab, 'full'));
 
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'capture-visible') run(tab, 'visible');
+  if (command === 'capture-selection') run(tab, 'selection');
 });
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'full', title: 'Capture the full page', contexts: ['action'] });
     chrome.contextMenus.create({ id: 'visible', title: 'Capture the visible area', contexts: ['action'] });
+    chrome.contextMenus.create({ id: 'selection', title: 'Select an area and capture it', contexts: ['action'] });
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => run(tab, info.menuItemId));
 
+const CAPTURES = {
+  full: (tab) => captureFullPage(tab),
+  visible: (tab) => captureVisibleArea(tab),
+  selection: (tab) => captureSelection(tab),
+};
+
 /** Captures the tab, puts the image on the clipboard and tells the user how it went. */
 async function run(tab, mode) {
-  if (tab?.id === undefined || busy) return;
+  if (tab?.id === undefined) return;
+  if (busy) {
+    // Asking for a capture while an area is being selected means "never mind".
+    if (selecting) callPage(selecting, 'cancelSelection').catch(() => {});
+    return;
+  }
   busy = true;
   const startedAt = performance.now();
   try {
-    const shot = mode === 'visible' ? await captureVisibleArea(tab) : await captureFullPage(tab);
+    const shot = await (CAPTURES[mode] ?? CAPTURES.full)(tab);
     const capturedAt = performance.now();
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot.png })]);
     const totalMs = performance.now() - startedAt;
@@ -100,6 +116,51 @@ async function captureVisibleArea(tab) {
   const thumbnail = await makeThumbnail(bitmap, width, height);
   bitmap.close();
   return { png, thumbnail, width, height, screens: 1, filmed: 0, complete: true };
+}
+
+/**
+ * Lets the user drag over an area of the window, then captures just that.
+ *
+ * macOS can do much the same (Control+Shift+Command+4). This one takes only
+ * the page, never the windows in front of it, at the page's own pixels, and
+ * works the same on every system.
+ */
+async function captureSelection(tab) {
+  await injectPageScript(tab, 'Chrome does not let extensions work on this page. Try capturing the visible area.');
+  selecting = tab;
+  let selection;
+  try {
+    selection = await callPage(tab, 'select');
+  } finally {
+    selecting = null;
+  }
+  const screen = await captureScreen(tab);
+  const bitmap = await createImageBitmap(screen);
+  const { left, top, width, height } = selectionInPixels(selection, bitmap.width, bitmap.height);
+  const canvas = new OffscreenCanvas(width, height);
+  canvas.getContext('2d', { alpha: false }).drawImage(bitmap, left, top, width, height, 0, 0, width, height);
+  bitmap.close();
+  const [png, thumbnail] = await Promise.all([
+    canvas.convertToBlob({ type: 'image/png' }),
+    makeThumbnail(canvas, width, height),
+  ]);
+  return { png, thumbnail, width, height, screens: 1, filmed: 0, complete: true };
+}
+
+/**
+ * The pixels of a screen that a selection covers. The selection is in CSS
+ * pixels of the window; how many image pixels that is depends on the display
+ * and the zoom, so measure it on the image.
+ */
+function selectionInPixels({ left, top, width, height, windowWidth }, imageWidth, imageHeight) {
+  const scale = imageWidth / windowWidth;
+  const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+  const x0 = clamp(Math.round(left * scale), 0, imageWidth);
+  const y0 = clamp(Math.round(top * scale), 0, imageHeight);
+  const x1 = clamp(Math.round((left + width) * scale), x0, imageWidth);
+  const y1 = clamp(Math.round((top + height) * scale), y0, imageHeight);
+  if (x1 === x0 || y1 === y0) throw new Error('The selected area is empty.');
+  return { left: x0, top: y0, width: x1 - x0, height: y1 - y0 };
 }
 
 /** Scrolls through the page and captures all of it. */
@@ -449,11 +510,11 @@ async function makeThumbnail(source, width, height) {
 
 // ------------------------------------------------------- talking to the page
 
-async function injectPageScript(tab) {
+async function injectPageScript(tab, refusal = 'Chrome does not let extensions scroll this page. Try capturing the visible area.') {
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['page.js'] });
   } catch {
-    throw new Error('Chrome does not let extensions scroll this page. Try capturing the visible area.');
+    throw new Error(refusal);
   }
 }
 
@@ -483,7 +544,7 @@ function showProgress(tab, fraction) {
 async function report(tab, outcome) {
   const tabId = tab.id;
   const size = `${outcome.width} × ${outcome.height} px`;
-  const what = outcome.mode === 'visible' ? 'Visible area' : 'Full page';
+  const what = { visible: 'Visible area', selection: 'Selected area' }[outcome.mode] ?? 'Full page';
   const toast = outcome.ok
     ? {
         ok: true,
