@@ -99,7 +99,7 @@ async function captureVisibleArea(tab) {
   const { width, height } = bitmap;
   const thumbnail = await makeThumbnail(bitmap, width, height);
   bitmap.close();
-  return { png, thumbnail, width, height, screens: 1, filmed: 0, complete: true };
+  return { png, thumbnail, width, height, screens: 1, filmed: 0, complete: true, innerScroller: false };
 }
 
 /** Scrolls through the page and captures all of it. */
@@ -169,7 +169,7 @@ async function captureFullPage(tab) {
       canvas.convertToBlob({ type: 'image/png' }),
       makeThumbnail(canvas, width, height),
     ]);
-    return { png, thumbnail, width, height, screens, filmed, complete };
+    return { png, thumbnail, width, height, screens, filmed, complete, innerScroller: page.innerScroller };
   } finally {
     await callPage(tab, 'restore').catch(() => {}); // does nothing the second time
   }
