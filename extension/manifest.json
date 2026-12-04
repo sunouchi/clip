@@ -35,6 +35,9 @@
         "mac": "Command+Shift+2"
       },
       "description": "Capture the visible area to the clipboard"
+    },
+    "capture-selection": {
+      "description": "Select an area and capture it to the clipboard"
     }
   }
 }
