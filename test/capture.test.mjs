@@ -1,14 +1,14 @@
-// End-to-end tests: load the extension into a real Chromium, press its toolbar
-// button on made-up pages, read the image back from the clipboard and check
-// its pixels.
+// エンドツーエンドのテスト。本物の Chromium に拡張を読み込み、作り物の
+// ページでツールバーのボタンを押し、クリップボードから画像を読み戻して、
+// そのピクセルを調べる。
 //
-// The extension runs exactly as shipped. The button is pressed through the
-// DevTools protocol (Extensions.triggerAction), which grants activeTab the way
-// a real click does, so these tests also prove that its permissions suffice.
+// 拡張は、配るときの形のまま動かす。ボタンは DevTools protocol
+// （Extensions.triggerAction）で押す。これは本物のクリックと同じように
+// activeTab を与えるので、このテストは、権限が足りていることの証明にもなる。
 //
-// Checking only the image size is not enough. The failures we have actually
-// seen (the first screen repeated down the image, the header painted in the
-// middle, a zoomed page cut off) all produce an image of the right size.
+// 画像の大きさを調べるだけでは足りない。実際に見てきた失敗（最初の画面が
+// 画像の下までくり返される、ヘッダーが途中に描かれる、拡大したページが
+// 切れる）は、どれも大きさだけは正しい画像になる。
 
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,29 +23,29 @@ import {
 } from './pages.mjs';
 
 const EXTENSION = fileURLToPath(new URL('../extension', import.meta.url));
-const ORIGIN = 'https://clip.test'; // never resolved: every request is answered below
-const DEVICE_SCALE = Number(process.env.CLIP_TEST_DEVICE_SCALE ?? 2); // 2 = Retina, 1 = ordinary display
+const ORIGIN = 'https://clip.test'; // 名前解決はしない。どの通信も、下で答えを返す
+const DEVICE_SCALE = Number(process.env.CLIP_TEST_DEVICE_SCALE ?? 2); // 2 は Retina、1 はふつうのディスプレイ
 const TIMEOUT = { timeout: 90_000 };
 const TOAST = '[data-clip-toast]';
 
 let context;
 let worker;
 let browserSession;
-let videoTrouble = []; // what the extension said when it went on without video
+let videoTrouble = []; // 動画なしで先へ進んだときに、拡張が言ったこと
 let profileDir;
 
 before(async () => {
   profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-test-'));
   context = await chromium.launchPersistentContext(profileDir, {
-    channel: 'chromium', // the full browser in headless mode; extensions need it
+    channel: 'chromium', // headless モードの完全なブラウザ。拡張にはこれが要る
     headless: true,
-    viewport: null, // use the real window size; Playwright's own emulation would get in the way
+    viewport: null, // 本物の窓の大きさを使う。Playwright 自前のエミュレーションは邪魔になる
     args: [
       `--disable-extensions-except=${EXTENSION}`,
       `--load-extension=${EXTENSION}`,
       `--force-device-scale-factor=${DEVICE_SCALE}`,
-      '--window-size=1280,801', // 714 px tall inside: an even number, which video needs
-      '--enable-unsafe-extension-debugging', // for Extensions.triggerAction
+      '--window-size=1280,801', // 中の高さは 714 px。動画に必要な偶数にしてある
+      '--enable-unsafe-extension-debugging', // Extensions.triggerAction のため
     ],
   });
   await context.route('**://clip.test/**', (route) => {
@@ -65,7 +65,7 @@ before(async () => {
   worker.on('console', (message) => {
     if (message.text().includes('without video')) videoTrouble.push(message.text());
   });
-  // Note every outcome on its way to the user.
+  // 利用者に届くまでの結果を、すべて控えておく。
   await worker.evaluate(() => {
     const original = globalThis.report;
     globalThis.report = async (tab, outcome) => {
@@ -84,23 +84,23 @@ after(async () => {
   if (profileDir) fs.rmSync(profileDir, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------- helpers
+// ----------------------------------------------------------------- 補助
 
-/** Opens a page, sets its zoom and scroll position, and waits until Chrome has it in front. */
+/** ページを開き、拡大率とスクロール位置を決めて、Chrome が最前面に出すまで待つ。 */
 async function openPage(url, { zoom = 1, scrollY = 0 } = {}) {
   const page = await context.newPage();
-  await page.goto(url).catch(() => {}); // chrome:// pages reject goto but still load
+  await page.goto(url).catch(() => {}); // chrome:// のページは goto が失敗するが、読み込みは進む
   await page.bringToFront();
   await waitUntil(() => worker.evaluate(async () => {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     return tab?.status === 'complete' && tab.id;
   }));
-  // Zoom is remembered per origin, so always set it.
+  // 拡大率はオリジンごとに覚えられるので、必ず設定する。
   await worker.evaluate(async (factor) => {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     await chrome.tabs.setZoom(tab.id, factor);
   }, zoom).catch(() => {});
-  await waitUntilStill(page); // pages that snap start by moving on their own
+  await waitUntilStill(page); // スナップするページは、勝手に動き出す
   if (scrollY) {
     await page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), scrollY);
     await waitUntilStill(page);
@@ -108,7 +108,7 @@ async function openPage(url, { zoom = 1, scrollY = 0 } = {}) {
   return page;
 }
 
-/** Waits until the page has neither resized nor scrolled (or snapped) for a while. */
+/** ページの大きさもスクロール位置も（スナップも）しばらく変わらなくなるまで待つ。 */
 async function waitUntilStill(page) {
   let previous = '';
   for (let i = 0, still = 0; i < 60 && still < 3; i++) {
@@ -129,14 +129,14 @@ async function waitUntil(check, timeoutMs = 10_000) {
   }
 }
 
-/** Presses the toolbar button on the page, without waiting for the capture. */
+/** ページのツールバーのボタンを押す。撮影が終わるのは待たない。 */
 async function press(page) {
   const id = new URL(worker.url()).host;
   const { targetInfos } = await browserSession.send('Target.getTargets', { filter: [{ type: 'tab' }] });
   const target = targetInfos.find(({ url }) => url === page.url());
   assert.ok(target, `no tab for ${page.url()}`);
   await worker.evaluate(() => { globalThis.testOutcome = null; });
-  // A tab that has only just come to the front sometimes ignores the press.
+  // 前に出たばかりのタブは、押されたのを無視することがある。
   for (let i = 0; i < 5; i++) {
     await browserSession.send('Extensions.triggerAction', { id, targetId: target.targetId });
     const started = await waitUntil(() => worker.evaluate(() => busy || globalThis.testOutcome), 600).catch(() => false);
@@ -147,13 +147,13 @@ async function press(page) {
 
 const outcome = () => waitUntil(() => worker.evaluate(() => globalThis.testOutcome), 80_000);
 
-/** Presses the toolbar button and returns how the capture went. */
+/** ツールバーのボタンを押して、撮影の結果を返す。 */
 async function capture(page) {
   await press(page);
   return outcome();
 }
 
-/** Runs the "capture the visible area" shortcut. Press the button first: only a real press grants activeTab. */
+/** 「見えている範囲を撮る」ショートカットを動かす。先にボタンを押すこと。本物の押下だけが activeTab を与える。 */
 async function captureVisible() {
   await waitUntil(() => worker.evaluate(() => !busy));
   await worker.evaluate(async () => {
@@ -164,12 +164,12 @@ async function captureVisible() {
   return outcome();
 }
 
-/** How long captures may wait for Chrome's rate limit: Infinity for exact screens only, 0 for as few as possible. */
+/** 撮影が Chrome の制限を待ってよい時間。Infinity なら正確な画面だけ、0 ならできるだけ少なく。 */
 function setExactMs(ms) {
   return worker.evaluate((ms) => { limits.exactMs = ms; }, ms);
 }
 
-/** What the sections page looks like before the capture, measured in the page. */
+/** 撮影の前に節のページがどう見えるか。ページの中で測る。 */
 function measureSectionsPage(page) {
   return page.evaluate(() => ({
     cssWidth: document.documentElement.clientWidth,
@@ -180,7 +180,7 @@ function measureSectionsPage(page) {
   }));
 }
 
-/** Reads the PNG on the clipboard and reports what is in it. Runs in the page. */
+/** クリップボードの PNG を読んで、中身を報告する。ページの中で動く。 */
 function inspectClipboardImage(page, expected) {
   return page.evaluate(async (expected) => {
     const [item] = await navigator.clipboard.read();
@@ -192,9 +192,9 @@ function inspectClipboardImage(page, expected) {
       const [r, g, b] = context.getImageData(x, y, 1, 1).data;
       return '#' + [r, g, b].map((value) => value.toString(16).padStart(2, '0')).join('');
     };
-    const scale = bitmap.width / expected.cssWidth; // image pixels per CSS pixel
+    const scale = bitmap.width / expected.cssWidth; // CSS ピクセル 1 つあたりの画像ピクセル数
 
-    // Walk down the left edge and note where each run of a color starts and ends.
+    // 左の縁を下へたどり、同じ色の連なりがどこで始まりどこで終わるかを控える。
     const column = context.getImageData(Math.round(4 * scale), 0, 1, bitmap.height).data;
     const runs = [];
     for (let y = 0; y < bitmap.height; y++) {
@@ -217,19 +217,19 @@ function inspectClipboardImage(page, expected) {
   }, expected);
 }
 
-/** The places where a color shows up down the left edge of the image. */
+/** 画像の左の縁で、ある色が現れる場所。 */
 function placesOf(image, color, tolerance = 0) {
   return image.runs.filter((run) => difference(run.color, color) <= tolerance);
 }
 
-/** The largest difference between two colors, like '#102030', in any channel. */
+/** '#102030' のような 2 つの色の、どのチャンネルでも最大の差。 */
 function difference(a, b) {
   const channels = (color) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
   const other = channels(b);
   return Math.max(...channels(a).map((value, i) => Math.abs(value - other[i])));
 }
 
-/** Captures a sections page and asserts that the image shows the whole page, correctly. */
+/** 節のページを撮り、画像がページ全体を正しく写していることを確かめる。 */
 async function assertSectionsPageCaptured(page, { readIn = page, tolerance = 0 } = {}) {
   const expected = await measureSectionsPage(page);
   const result = await capture(page);
@@ -255,12 +255,12 @@ async function assertSectionsPageCaptured(page, { readIn = page, tolerance = 0 }
   return { result, image };
 }
 
-/** Everything about the tricky page that a capture could have changed. */
+/** 逆らってくるページのうち、撮影で変わりうるものすべて。 */
 function trickyState(page) {
   return page.evaluate((toast) => {
     const copy = document.documentElement.cloneNode(true);
     copy.querySelectorAll(toast).forEach((element) => element.remove());
-    copy.querySelector('.reveal').classList.remove('seen'); // scrolling past it is what sets this
+    copy.querySelector('.reveal').classList.remove('seen'); // 通り過ぎるようにスクロールすると、これが付く
     return { html: copy.outerHTML, scrollY: Math.round(window.scrollY) };
   }, TOAST);
 }
@@ -278,7 +278,7 @@ async function assertNothingLeftBehind(page) {
   assert.equal(await worker.evaluate(() => chrome.offscreen.hasDocument()), false, 'the tab is no longer filmed');
 }
 
-/** Reads the bars page back from the clipboard, row by row. */
+/** 棒のページを、クリップボードから 1 行ずつ読み戻す。 */
 function readBars(page) {
   return page.evaluate(async () => {
     const [item] = await navigator.clipboard.read();
@@ -286,7 +286,7 @@ function readBars(page) {
     const { width, height } = bitmap;
     const scale = width / document.documentElement.clientWidth;
     const cell = width / 20;
-    // The middle of every bar, and more columns where the mark is drawn.
+    // 棒ごとの真ん中。印が描かれる位置では、列をもっと増やす。
     const columns = Array.from({ length: 20 }, (_, i) => Math.round((i + 0.5) * cell));
     const extra = [];
     for (let x = 30; x < 116; x += 4) {
@@ -328,7 +328,7 @@ function readBars(page) {
   });
 }
 
-/** Captures a ruler page and asserts that no row is missing, duplicated or out of order. */
+/** ものさしのページを撮り、行が抜けても重なっても入れ替わってもいないことを確かめる。 */
 async function assertRulerCaptured(rows, zoom) {
   const page = await openPage(`${ORIGIN}/?ruler=${rows}`, { zoom });
   try {
@@ -364,8 +364,8 @@ async function assertRulerCaptured(rows, zoom) {
     assert.equal(read.backwards, 0, 'no rows are repeated out of order');
     assert.ok(read.longestRun - read.shortestRun <= 1,
       `no row is duplicated at a seam (${read.shortestRun} to ${read.longestRun} px per row)`);
-    // The last row may be cut when the page ends on a fraction of a pixel,
-    // but nothing past the page (which would read as row 65535) may show.
+    // ページが 1 ピクセルに満たない端数で終わるときは、最後の行が切れてもよい。
+    // ただし、ページより先のもの（行 65535 と読める）が写ってはいけない。
     assert.ok(read.last === rows - 1 || read.last === rows - 2, `the image ends at the last row (got ${read.last})`);
     return result;
   } finally {
@@ -373,64 +373,64 @@ async function assertRulerCaptured(rows, zoom) {
   }
 }
 
-// ------------------------------------------------------------------ tests
+// ------------------------------------------------------------------ テスト
 
-describe(`exact screens (device scale ${DEVICE_SCALE})`, () => {
+describe(`正確な撮影 (device scale ${DEVICE_SCALE})`, () => {
   before(() => setExactMs(Infinity));
   after(() => setExactMs(2500));
 
-  test('captures a short page', TIMEOUT, async () => {
+  test('短いページを撮る', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
     await assertSectionsPageCaptured(page);
     await page.close();
   });
 
-  test('captures correctly several times in a row, while the toast is still showing', TIMEOUT, async () => {
+  test('知らせがまだ出ている間に何度続けて撮っても、正しく撮れる', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
     for (let i = 0; i < 3; i++) await assertSectionsPageCaptured(page);
     await page.close();
   });
 
-  test('captures a long page', TIMEOUT, async () => {
-    const page = await openPage(`${ORIGIN}/?sections=15`); // about 12,800 CSS px
+  test('長いページを撮る', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=15`); // CSS ピクセルで約 12,800
     const { result } = await assertSectionsPageCaptured(page);
     assert.ok(result.screens > 10);
     assert.equal(result.filmed, 0);
     await page.close();
   });
 
-  test('starts at the top and keeps the scroll position when the page is scrolled', TIMEOUT, async () => {
+  test('ページがスクロールされていても、上から撮り始め、スクロール位置を保つ', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=6`, { scrollY: 2000 });
     await assertSectionsPageCaptured(page);
     await page.close();
   });
 
   for (const zoom of [1.25, 0.8]) {
-    test(`captures the whole page at ${zoom * 100}% zoom`, TIMEOUT, async () => {
+    test(`拡大率 ${zoom * 100}% で、ページ全体を撮る`, TIMEOUT, async () => {
       const page = await openPage(`${ORIGIN}/?sections=6`, { zoom });
       await assertSectionsPageCaptured(page);
       await page.close();
     });
   }
 
-  // Below one image pixel per row the ruler cannot tell rows apart, so only
-  // use zoom levels that keep a row at least one pixel tall.
+  // 1 行が画像の 1 ピクセルに満たないと、ものさしは行を見分けられない。
+  // だから、1 行が 1 ピクセル以上の高さに保たれる拡大率だけを使う。
   for (const zoom of [1, 1.1, 1.25, 2 / 3].filter((factor) => factor * DEVICE_SCALE >= 1)) {
-    test(`joins screens without losing or repeating a row at ${Math.round(zoom * 100)}% zoom`, TIMEOUT, async () => {
+    test(`拡大率 ${Math.round(zoom * 100)}% で、行を失ったりくり返したりせずに画面をつなぐ`, TIMEOUT, async () => {
       const result = await assertRulerCaptured(6_000, zoom);
       assert.ok(result.screens > 3, 'the ruler needed several screens');
     });
   }
 
-  test('captures a page that is not served over HTTPS', TIMEOUT, async () => {
-    const reader = await openPage(`${ORIGIN}/?sections=1`); // only secure pages can read the clipboard
+  test('HTTPS で配信されていないページを撮る', TIMEOUT, async () => {
+    const reader = await openPage(`${ORIGIN}/?sections=1`); // 安全なページだけがクリップボードを読める
     const page = await openPage('http://clip.test/?sections=3');
     await assertSectionsPageCaptured(page, { readIn: reader });
     await page.close();
     await reader.close();
   });
 
-  test('captures a page with a strict content security policy', TIMEOUT, async () => {
+  test('厳しい content security policy のあるページを撮る', TIMEOUT, async () => {
     const reader = await openPage(`${ORIGIN}/?sections=1`);
     const page = await openPage(`${ORIGIN}/?sections=3&csp`);
     const result = await capture(page);
@@ -440,8 +440,8 @@ describe(`exact screens (device scale ${DEVICE_SCALE})`, () => {
     await reader.close();
   });
 
-  test('reports an image that would be too tall instead of producing a broken one', TIMEOUT, async () => {
-    const sections = Math.ceil(70_000 / DEVICE_SCALE / 800); // just past the 65,535 px limit
+  test('高すぎる画像は、壊れたものを作らずに、そのことを知らせる', TIMEOUT, async () => {
+    const sections = Math.ceil(70_000 / DEVICE_SCALE / 800); // 65,535 px の上限をわずかに超える
     const page = await openPage(`${ORIGIN}/?sections=${sections}`);
     const result = await capture(page);
     assert.equal(result.ok, false);
@@ -450,22 +450,22 @@ describe(`exact screens (device scale ${DEVICE_SCALE})`, () => {
   });
 });
 
-describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
-  // Filmed screens show the same things in the same places, in colors that can
-  // be a few steps off (the video encoder on Linux is off by up to 4). The two
-  // closest section colors are 11 apart, so a wrong section is still at least
-  // 7 off and 6 tells them apart. Do not raise this past 6.
+describe(`動画からの取り込み (device scale ${DEVICE_SCALE})`, () => {
+  // 動画から取った画面は、同じものを同じ場所に写すが、色は数段ずれることが
+  // ある（Linux の動画エンコーダーは最大 4 ずれる）。節の色でいちばん近い
+  // 2 つは 11 離れているので、節を取り違えても 7 以上はずれる。だから 6 で
+  // 見分けられる。これを 6 より上げてはいけない。
   const CLOSE = 6;
 
-  test('leaves short pages exact', TIMEOUT, async () => {
+  test('短いページは、正確なまま残す', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
     const { result } = await assertSectionsPageCaptured(page);
     assert.equal(result.filmed, 0);
     await page.close();
   });
 
-  test('films what it cannot wait for on a long page, and does not disturb the page', TIMEOUT, async () => {
-    const page = await openPage(`${ORIGIN}/?sections=15`); // about 12,800 CSS px
+  test('長いページでは、待てない画面を動画から取り、ページは乱さない', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=15`); // CSS ピクセルで約 12,800
     await page.evaluate(() => {
       globalThis.resizes = 0;
       addEventListener('resize', () => globalThis.resizes++);
@@ -479,8 +479,8 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
     await page.close();
   });
 
-  test('gets every frame it asks for, time after time', TIMEOUT, async () => {
-    // Frames used to go missing on a page that kept still, in most captures.
+  test('求めたコマが、何度やっても必ず取れる', TIMEOUT, async () => {
+    // 止まったままのページでは、たいていの撮影でコマが来なくなっていた。
     videoTrouble = [];
     for (let i = 0; i < 5; i++) {
       const page = await openPage(`${ORIGIN}/?sections=15`);
@@ -492,7 +492,7 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
     assert.deepEqual(videoTrouble, []);
   });
 
-  test('does not film windows of an odd size, which would come out scaled', TIMEOUT, async () => {
+  test('奇数の大きさの窓は動画から取らない。拡縮されてしまうから', TIMEOUT, async () => {
     const states = await worker.evaluate(async () => {
       const wanted = [[1281, 714], [1280, 713]].map(([width, height]) => {
         const video = new Video({ id: -1 });
@@ -505,7 +505,7 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
   });
 
   for (const zoom of [1, 1.1, 1.25, 2 / 3]) {
-    test(`joins filmed screens without losing or repeating a row at ${Math.round(zoom * 100)}% zoom`, TIMEOUT, async () => {
+    test(`拡大率 ${Math.round(zoom * 100)}% で、行を失ったりくり返したりせずに、動画から取った画面をつなぐ`, TIMEOUT, async () => {
       await setExactMs(0);
       const bands = 3000;
       const page = await openPage(`${ORIGIN}/?bars=${bands}`, { zoom });
@@ -523,7 +523,7 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
     });
   }
 
-  test('captures every screen exactly when video is not available', TIMEOUT, async () => {
+  test('動画が使えないときは、全部の画面を正確に撮る', TIMEOUT, async () => {
     await worker.evaluate(() => {
       globalThis.originalStart = chrome.tabCapture.getMediaStreamId;
       chrome.tabCapture.getMediaStreamId = async () => { throw new Error('not today'); };
@@ -536,7 +536,7 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
     await page.close();
   });
 
-  test('goes on exactly when the video stops coming', TIMEOUT, async () => {
+  test('動画が来なくなっても、正確に撮って先へ進む', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=8`);
     await press(page);
     await waitUntil(() => worker.evaluate(() => chrome.offscreen.hasDocument()));
@@ -552,7 +552,7 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
     await page.close();
   });
 
-  test('stops filming when the capture is canceled', TIMEOUT, async () => {
+  test('撮影が取り消されたら、動画から取るのをやめる', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=30`);
     await press(page);
     await page.waitForTimeout(1500);
@@ -563,10 +563,10 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
     await page.close();
   });
 
-  test('keeps a bar at the bottom whole where the last screen overlaps a filmed one', TIMEOUT, async () => {
+  test('最後の画面が動画から取った画面と重なるところでも、下のバーを欠けずに残す', TIMEOUT, async () => {
     await setExactMs(0);
-    // Make the page end 20 px into its last screen, so that most of the 50 px
-    // bar is in rows that the screen before has, too.
+    // ページが最後の画面の 20 px 目で終わるようにする。すると、50 px のバーの
+    // ほとんどは、1 つ前の画面にもある行の中に入る。
     let page = await openPage(`${ORIGIN}/?tricky`);
     const footer = await page.evaluate(() => {
       const step = innerHeight - Math.ceil(6 / devicePixelRatio) - 2;
@@ -574,8 +574,8 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
       return Math.ceil((withoutFooter + 100) / step) * step + 20 - withoutFooter;
     });
     await page.close();
-    // Have every screen filmed but the first and the last. (Retries come right
-    // after one another; those are for the last screen.)
+    // 最初と最後以外の画面を、すべて動画から取らせる。（やり直しは続けて
+    // 来る。それは最後の画面のためのものだ。）
     await worker.evaluate(() => {
       globalThis.originalTry = tryCaptureScreen;
       let calls = 0;
@@ -598,7 +598,7 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
     await page.close();
   });
 
-  test('shows pinned things once and leaves no trace on a page that fights back', TIMEOUT, async () => {
+  test('逆らってくるページで、貼りついたものを 1 回だけ写し、跡を残さない', TIMEOUT, async () => {
     await setExactMs(0);
     const page = await openPage(`${ORIGIN}/?tricky`, { scrollY: 800 });
     const before = await trickyState(page);
@@ -609,7 +609,7 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
     assert.ok(result.filmed > 0, 'some of it was filmed');
     const image = await inspectClipboardImage(page, expected);
     const near = (color, top, height) => {
-      const places = placesOf(image, color, CLOSE).filter((place) => place.height > 2); // not the blurred edge
+      const places = placesOf(image, color, CLOSE).filter((place) => place.height > 2); // ぼやけた縁は除く
       assert.equal(places.length, 1, `${color} appears once (${JSON.stringify(places)})`);
       assert.ok(Math.abs(places[0].top - top) <= 2 && Math.abs(places[0].height - height) <= 3,
         `${color} at ${JSON.stringify(places[0])}, not ${top} (${height})`);
@@ -626,12 +626,12 @@ describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
   });
 });
 
-describe('pages that fight back', () => {
+describe('逆らってくるページ', () => {
   before(() => setExactMs(Infinity));
   after(() => setExactMs(2500));
 
-  test('shows pinned things once, waits for content to appear, and leaves no trace', TIMEOUT, async () => {
-    const page = await openPage(`${ORIGIN}/?tricky`, { scrollY: 800 }); // where the second section snaps
+  test('貼りついたものを 1 回だけ写し、内容が現れるのを待ち、跡を残さない', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?tricky`, { scrollY: 800 }); // 2 つ目の節がスナップする位置
     const before = await trickyState(page);
     const expected = await measureTrickyPage(page);
 
@@ -652,7 +652,7 @@ describe('pages that fight back', () => {
     await page.close();
   });
 
-  test('follows a page that grows while it is scrolled', TIMEOUT, async () => {
+  test('スクロール中に伸びるページを追いかける', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?growing=1`);
     const result = await capture(page);
     assert.equal(result.ok, true, result.reason);
@@ -661,7 +661,7 @@ describe('pages that fight back', () => {
     await page.close();
   });
 
-  test('stops on an endless page and says so', TIMEOUT, async () => {
+  test('終わらないページで止まり、そのことを知らせる', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?growing=1000`);
     const result = await capture(page);
     assert.equal(result.ok, true, result.reason);
@@ -670,7 +670,7 @@ describe('pages that fight back', () => {
     await page.close();
   });
 
-  test('Esc cancels, and the page goes back to where it was', TIMEOUT, async () => {
+  test('Esc で取り消され、ページは元の位置に戻る', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=15`, { scrollY: 700 });
     await press(page);
     await page.waitForTimeout(600);
@@ -682,7 +682,7 @@ describe('pages that fight back', () => {
     await page.close();
   });
 
-  test('never captures a tab the user has switched to', TIMEOUT, async () => {
+  test('利用者が切り替えた先のタブは、決して撮らない', TIMEOUT, async () => {
     const other = await openPage(`${ORIGIN}/?sections=1`);
     const page = await openPage(`${ORIGIN}/?sections=15`);
     await press(page);
@@ -696,8 +696,8 @@ describe('pages that fight back', () => {
   });
 });
 
-describe('visible area', () => {
-  test('captures exactly what is on screen', TIMEOUT, async () => {
+describe('見えている範囲', () => {
+  test('画面にあるものを、そのとおりに撮る', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`, { scrollY: 900 });
     await capture(page);
     const expected = await page.evaluate(() => ({ cssWidth: innerWidth, cssHeight: innerHeight }));
@@ -711,7 +711,7 @@ describe('visible area', () => {
     await page.close();
   });
 
-  test('works on a browser page, where the full page cannot be captured', TIMEOUT, async () => {
+  test('ページ全体を撮れないブラウザのページでも動く', TIMEOUT, async () => {
     const page = await openPage('chrome://version');
     const full = await capture(page);
     assert.equal(full.ok, false);
@@ -723,8 +723,8 @@ describe('visible area', () => {
   });
 });
 
-describe('telling the user', () => {
-  test('shows a toast and a check mark after a capture, and takes both away', TIMEOUT, async () => {
+describe('利用者への知らせ', () => {
+  test('撮影のあとに知らせとチェック印を出し、どちらも消す', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
     const result = await capture(page);
     assert.equal(result.badge, '✓');
@@ -735,7 +735,7 @@ describe('telling the user', () => {
     await page.close();
   });
 
-  test('shows a toast and an exclamation mark when it fails', TIMEOUT, async () => {
+  test('失敗したときは、知らせと感嘆符を出す', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=${Math.ceil(70_000 / DEVICE_SCALE / 800)}`);
     const result = await capture(page);
     assert.equal(result.badge, '!');
@@ -746,13 +746,13 @@ describe('telling the user', () => {
 });
 
 describe('manifest', () => {
-  test('does not use the debugger, and asks for nothing more than it needs', TIMEOUT, async () => {
+  test('debugger を使わず、必要なもの以外は求めない', TIMEOUT, async () => {
     const { permissions, host_permissions: hosts } = await worker.evaluate(() => chrome.runtime.getManifest());
     assert.deepEqual(permissions, ['activeTab', 'scripting', 'clipboardWrite', 'contextMenus', 'tabCapture', 'offscreen']);
     assert.equal(hosts, undefined);
   });
 
-  test('registers its shortcuts', TIMEOUT, async () => {
+  test('ショートカットを登録する', TIMEOUT, async () => {
     const commands = await worker.evaluate(() => chrome.commands.getAll());
     const shortcuts = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
     const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
