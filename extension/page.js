@@ -1,27 +1,27 @@
 /**
- * The part of Clip that runs inside the page being captured, in the
- * extension's isolated world: the page's own scripts cannot see it.
+ * Clip のうち、撮られるページの中で動く部分。拡張の隔離された世界で
+ * 動くので、ページ自身のスクリプトからは見えない。
  *
- * It scrolls the page, keeps it presentable while it is captured, puts
- * everything back afterwards, and shows the toast.
+ * ページをスクロールし、撮っている間はページを見られる形に保ち、
+ * 終わったら全部を元に戻し、知らせ（toast）を出す。
  *
- * Injected again for every capture, so it replaces whatever an earlier
- * version of the extension left behind.
+ * 撮るたびに注入し直す。だから、前の版の拡張が残したものは、
+ * これで置き換わる。
  */
 (() => {
   const TOAST_ATTRIBUTE = 'data-clip-toast';
   const MARK_ATTRIBUTE = 'data-clip-mark';
-  const MARK_CELLS = 10; // a white one, a black one and eight for the number
+  const MARK_CELLS = 10; // 白が 1 つ、黒が 1 つ、あとの 8 つが数を表す
   const SCROLL_KEYS = new Set([
     ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
   ]);
 
-  /** What has to be undone after a capture; null when there is none in progress. */
+  /** 撮影のあとに元へ戻すべきもの。撮影中でなければ null。 */
   let session = null;
 
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-  /** Waits until the page has been painted, but never hangs if it is not being painted. */
+  /** ページが描かれるまで待つ。ただし、描かれていなくても止まらない。 */
   const nextPaint = () => new Promise((done) => {
     requestAnimationFrame(() => requestAnimationFrame(() => done()));
     setTimeout(done, 150);
@@ -29,10 +29,10 @@
 
   const scroller = () => document.scrollingElement ?? document.documentElement;
 
-  // ------------------------------------------------------------- capturing
+  // ------------------------------------------------------------------ 撮影
 
   async function prepare() {
-    restore(); // in case an earlier capture was cut short
+    restore(); // 前の撮影が途中で切れていたときのため
     await clearToast();
     if (window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.01) {
       throw new Error('The page is pinch-zoomed. Zoom back out and try again.');
@@ -41,10 +41,10 @@
     session = {
       x: window.scrollX,
       y: window.scrollY,
-      styles: [], // [element, property, value, priority], oldest first
-      fixed: new Map(), // element -> 'first' | 'last' | 'always'
+      styles: [], // [element, property, value, priority]。古いものが先
+      fixed: new Map(), // 要素 -> 'first' | 'last' | 'always'
       hidden: new Set(),
-      settled: new WeakSet(), // sticky elements already dealt with
+      settled: new WeakSet(), // すでに処理した sticky の要素
       canceled: false,
       input: new AbortController(),
     };
@@ -56,9 +56,9 @@
       setStyle(element, 'scroll-snap-type', 'none');
       setStyle(element, 'overflow-anchor', 'none');
     }
-    // Overlay scrollbars (the macOS default) fade in when the page scrolls and
-    // would be in the picture. Ordinary scrollbars take up room, so hiding
-    // them would change the layout; those are cut off the image instead.
+    // 重ねて出るスクロールバー（macOS の既定）は、スクロールすると現れて
+    // 絵に写ってしまう。ふつうのスクロールバーは場所をとるので、隠すと
+    // レイアウトが変わる。そちらは、画像から切り落とす。
     if (window.innerWidth === scroller().clientWidth) setStyle(root, 'scrollbar-width', 'none');
 
     return {
@@ -68,7 +68,7 @@
     };
   }
 
-  /** Scrolls to a position, waits for the page to look right there, and describes the view. */
+  /** ある位置までスクロールし、そこでページが整うのを待って、見えているものを説明する。 */
   async function scrollTo(y) {
     throwIfCanceled();
     hideMark();
@@ -86,7 +86,7 @@
     const root = scroller();
     return {
       scrollY: window.scrollY,
-      viewportWidth: root.clientWidth, // without scrollbars
+      viewportWidth: root.clientWidth, // スクロールバーを除く
       viewportHeight: root.clientHeight,
       pageHeight: root.scrollHeight,
       scale: window.devicePixelRatio,
@@ -95,23 +95,22 @@
     };
   }
 
-  // ------------------------------------------------------------------ mark
+  // ------------------------------------------------------------------ 印
 
   /**
-   * Draws a number, as black and white cells, along the bottom edge of the
-   * window. A video frame that shows it was filmed after everything that came
-   * before, scrolling included. The rows it covers are taken from the next
-   * screen, so it never ends up in the image.
+   * 窓の下の縁に、黒と白のマスで数を描く。これが写っている動画のコマは、
+   * スクロールも含めて、それより前のことがすべて終わったあとに取られたと
+   * 分かる。印が覆う行は次の画面から取るので、画像には残らない。
    *
-   * After the number comes a cell that never stands still. Chrome sends a frame
-   * when something on the page has changed, and now and then misses a change;
-   * on a page that then keeps still, the frame we wait for would never come.
+   * 数のあとには、止まらないマスを 1 つ置く。Chrome はページに変化が
+   * あったときにコマを送るが、ときどき変化を見逃す。そのあとページが
+   * 止まったままだと、待っているコマがいつまでも来なくなる。
    */
   function showMark(mark) {
     throwIfCanceled();
     hideMark();
     const cell = Math.max(8, Math.ceil(16 / window.devicePixelRatio));
-    const left = 32; // clear of the window's rounded corner
+    const left = 32; // 窓の角の丸みを避ける
     const height = markHeight();
     const host = css(document.createElement('div'), {
       all: 'initial', display: 'flex', position: 'fixed', inset: 'auto', left: `${left}px`, bottom: '0',
@@ -120,7 +119,7 @@
     });
     host.setAttribute(MARK_ATTRIBUTE, '');
     host.popover = 'manual';
-    const shadow = host.attachShadow({ mode: 'closed' }); // out of reach of the page's styles
+    const shadow = host.attachShadow({ mode: 'closed' }); // ページのスタイルが届かないようにする
     const addCell = (color) => {
       const element = css(document.createElement('div'), { width: `${cell}px`, height: `${height}px`, background: color });
       shadow.append(element);
@@ -135,7 +134,7 @@
     try {
       host.showPopover();
     } catch {
-      // The z-index has to do.
+      // z-index で間に合わせるしかない。
     }
     return { left, cell, cells: MARK_CELLS, height };
   }
@@ -163,7 +162,7 @@
     const { x, y, styles, input } = session;
     session = null;
     input.abort();
-    // Put transitions back last, so that nothing fades back into view.
+    // transition は最後に戻す。何かがふわっと現れ直すことがないようにするため。
     const undo = styles.reverse();
     for (const entry of undo) if (entry[1] !== 'transition') putBack(entry);
     void document.documentElement.offsetHeight;
@@ -183,7 +182,7 @@
     style.setProperty(property, value, 'important');
   }
 
-  /** Keeps the user from scrolling while we do. Esc cancels the capture. */
+  /** こちらがスクロールしている間は、利用者にスクロールさせない。Esc で撮影をやめる。 */
   function holdStill() {
     const options = { capture: true, passive: false, signal: session.input.signal };
     const block = (event) => event.preventDefault();
@@ -205,15 +204,15 @@
     if (session.canceled) throw new Error('Canceled.');
   }
 
-  // ------------------------------------------------ headers, bars, backdrops
+  // ------------------------------------------------ ヘッダー、バー、背景幕
 
   /**
-   * Elements that stay put while the page scrolls would show up again on every
-   * screen. Show each of them once: things pinned to the top of the window on
-   * the first screen, things pinned to the bottom on the last one.
+   * ページをスクロールしても動かない要素は、画面ごとに何度も写ってしまう。
+   * それぞれ 1 回だけ見せる。窓の上に貼りついたものは最初の画面で、
+   * 下に貼りついたものは最後の画面で見せる。
    *
-   * Runs on every screen, because pages often pin their header only once they
-   * have been scrolled.
+   * 画面ごとに毎回動かす。ページはよく、スクロールされてからはじめて
+   * ヘッダーを貼りつけるからだ。
    */
   function tidyPinnedElements(isFirst) {
     const isLast = isAtBottom();
@@ -233,7 +232,7 @@
     }
   }
 
-  /** Elements of the document, including those inside shadow roots. */
+  /** 文書の要素。shadow root の中にあるものも含む。 */
   function* everyElement(root) {
     for (const element of root.querySelectorAll('*')) {
       yield element;
@@ -243,8 +242,8 @@
   }
 
   /**
-   * position: fixed inside a transformed element scrolls along with it.
-   * Nudge the page and keep only the elements that did not move.
+   * transform のかかった要素の中の position: fixed は、その要素と一緒に
+   * スクロールする。ページを少し動かして、動かなかった要素だけを残す。
    */
   function keepPinnedToWindow(elements) {
     if (elements.length === 0) return elements;
@@ -269,7 +268,7 @@
     if (session.hidden.has(element)) return;
     session.hidden.add(element);
     setStyle(element, 'transition', 'none');
-    setStyle(element, 'opacity', '0'); // unlike visibility, children cannot override it
+    setStyle(element, 'opacity', '0'); // visibility と違って、子要素が上書きできない
   }
 
   function reveal(element) {
@@ -278,28 +277,28 @@
     putBack(session.styles.splice(index, 1)[0]);
   }
 
-  /** Puts an element that sticks to the window back in its place in the page. */
+  /** 窓に貼りつく要素を、ページの中の本来の場所に戻す。 */
   function unstick(element) {
     session.settled.add(element);
     for (let parent = element.parentElement; parent; parent = parent.parentElement) {
       if (parent === document.body || parent === document.documentElement) break;
       const { overflowY } = getComputedStyle(parent);
-      if (overflowY !== 'visible' && overflowY !== 'clip') return; // sticks to an inner scroller
+      if (overflowY !== 'visible' && overflowY !== 'clip') return; // 内側のスクロール領域に貼りついている
     }
     setStyle(element, 'position', 'relative');
     for (const side of ['top', 'right', 'bottom', 'left']) setStyle(element, side, 'auto');
   }
 
-  // --------------------------------------------------------- waiting for it
+  // ------------------------------------------------------------ 待つ
 
-  /** Content that fades or slides in as it is scrolled to would be caught halfway. */
+  /** スクロールで現れるときに、ふわっと出たりスライドして入ったりする内容は、途中の姿を撮ってしまう。 */
   function finishTransitions() {
     for (const animation of document.getAnimations()) {
       if (!(animation instanceof CSSTransition)) continue;
       try {
         animation.finish();
       } catch {
-        // Cannot be finished. Leave it alone.
+        // 終わらせられない。そのままにする。
       }
     }
   }
@@ -317,9 +316,9 @@
     ]);
   }
 
-  // ----------------------------------------------------------------- toast
+  // ------------------------------------------------------------------ 知らせ
 
-  /** Removes a toast that is still showing, so that it is not in the next capture. */
+  /** まだ出ている知らせを消す。次の撮影に写らないようにするため。 */
   async function clearToast() {
     const toasts = document.querySelectorAll(`[${TOAST_ATTRIBUTE}]`);
     if (toasts.length === 0) return;
@@ -328,11 +327,11 @@
   }
 
   /**
-   * Shows how the capture went. A success comes with a flash across the page,
-   * like a camera, and a thumbnail of what was captured.
+   * 撮影の結果を見せる。成功のときは、カメラのようにページ全体が一瞬
+   * 光り、撮れたものの小さな絵も付く。
    *
-   * Styled through the CSSOM and the Web Animations API only: a page's content
-   * security policy can block style sheets.
+   * 見た目は CSSOM と Web Animations API だけで付ける。ページの
+   * content security policy が、スタイルシートを止めることがあるからだ。
    */
   async function showToast({ ok, title, detail, thumbnail }) {
     for (const old of document.querySelectorAll(`[${TOAST_ATTRIBUTE}]`)) old.remove();
@@ -341,7 +340,7 @@
     const host = document.createElement('div');
     host.setAttribute(TOAST_ATTRIBUTE, '');
     host.setAttribute('role', 'status');
-    host.popover = 'manual'; // the top layer, above dialogs and everything else
+    host.popover = 'manual'; // 最前面の層。ダイアログなどすべての上に出る
     css(host, {
       all: 'initial', display: 'block', position: 'fixed', inset: '0', width: '100vw', height: '100vh',
       margin: '0', padding: '0', border: '0', background: 'transparent', overflow: 'hidden',
@@ -378,20 +377,20 @@
     try {
       host.showPopover();
     } catch {
-      // Still visible without the top layer, thanks to the z-index.
+      // 最前面の層がなくても、z-index のおかげで見える。
     }
 
     const slide = calm ? ['none', 'none'] : ['translateY(-12px) scale(0.96)', 'none'];
     card.animate({ opacity: [0, 1], transform: slide }, { duration: 180, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.2)' });
 
-    // Stay longer when there is something to read. Not awaited: the capture is done.
+    // 読むものがあるときは長く出す。await はしない。撮影はもう終わっている。
     sleep(ok ? 2600 : 7000)
       .then(() => card.animate({ opacity: [1, 0] }, { duration: 220, fill: 'forwards' }).finished)
       .catch(() => {})
       .then(() => host.remove());
   }
 
-  /** Drawn on a canvas, because a page's content security policy can block data: images. */
+  /** canvas に描く。ページの content security policy が data: の画像を止めることがあるからだ。 */
   async function drawThumbnail(base64) {
     const binary = atob(base64);
     const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
@@ -421,12 +420,12 @@
     return element;
   }
 
-  // ------------------------------------------------------------- entry point
+  // ------------------------------------------------------------ 入り口
 
   const functions = { prepare, scrollTo, showMark, restore, clearToast, showToast };
 
   globalThis.clipPage = {
-    /** Chrome swallows exceptions thrown by injected code, so return them instead. */
+    /** 注入したコードの例外は Chrome が握りつぶすので、代わりに返す。 */
     async call(name, args) {
       try {
         return { value: await functions[name](...args) };

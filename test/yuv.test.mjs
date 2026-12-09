@@ -1,4 +1,4 @@
-// Unit tests for turning video frames back into the colors of the page.
+// 動画のコマをページ本来の色に戻す処理の単体テスト。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ const { Palette } = context;
 const WIDTH = 64;
 const HEIGHT = 48;
 
-/** Makes a picture of vertical stripes, 16 pixels wide, of the given colors. */
+/** 指定された色で、幅 16 ピクセルの縦じまの絵を作る。 */
 function picture(colors) {
   const data = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
   for (let i = 0; i < WIDTH * HEIGHT; i++) {
@@ -27,7 +27,7 @@ function picture(colors) {
   return new ImageData(data, WIDTH, HEIGHT);
 }
 
-/** Films a picture: BT.709, limited range, color at half the resolution. */
+/** 絵を動画のコマにする。BT.709、リミテッドレンジ、色は半分の解像度。 */
 function film({ data }, format) {
   const at = (x, y) => data.subarray((y * WIDTH + x) * 4);
   const chromaStride = format === 'NV12' ? WIDTH : WIDTH / 2;
@@ -57,13 +57,13 @@ function largestDifference(a, b) {
 const BRAND = [[240, 83, 45], [255, 243, 224], [31, 41, 55], [29, 111, 224]];
 
 for (const format of ['I420', 'NV12']) {
-  test(`gets close to the colors of an unknown page (${format})`, () => {
+  test(`初めて見るページの色に近づく (${format})`, () => {
     const original = picture(BRAND);
     const developed = new Palette().develop(film(original, format), 0, HEIGHT, WIDTH);
     assert.ok(largestDifference(developed.data, original.data) <= 3);
   });
 
-  test(`gets flat colors exactly right once it has seen them (${format})`, () => {
+  test(`一度見たベタ塗りの色は、ぴったり合う (${format})`, () => {
     const palette = new Palette();
     palette.learn(film(picture(BRAND), format), picture(BRAND), 0);
     const other = picture([BRAND[2], BRAND[0], BRAND[3], BRAND[1]]);
@@ -72,14 +72,14 @@ for (const format of ['I420', 'NV12']) {
   });
 }
 
-test('develops only the rows and columns asked for', () => {
+test('頼まれた行と列だけを現像する', () => {
   const original = picture(BRAND);
   const developed = new Palette().develop(film(original, 'I420'), 10, 20, 32);
   assert.deepEqual([developed.width, developed.height, developed.data.length], [32, 10, 32 * 10 * 4]);
   assert.ok(largestDifference(developed.data.subarray(0, 4), original.data.subarray(0, 4)) <= 3);
 });
 
-test('learns from a capture that starts further down than the frame', () => {
+test('コマより下から始まる撮影からも学ぶ', () => {
   const palette = new Palette();
   const original = picture(BRAND);
   const lower = new ImageData(original.data.slice(16 * WIDTH * 4), WIDTH, HEIGHT - 16);
@@ -88,7 +88,7 @@ test('learns from a capture that starts further down than the frame', () => {
   assert.equal(largestDifference(developed.data, original.data), 0);
 });
 
-test('does not learn from a page that has changed in between', () => {
+test('その間に変わってしまったページからは学ばない', () => {
   const palette = new Palette();
   palette.learn(film(picture(BRAND), 'I420'), picture([[0, 255, 0]]), 0);
   const original = picture(BRAND);

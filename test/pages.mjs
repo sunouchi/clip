@@ -1,16 +1,16 @@
-// Made-up pages used by the tests. Never test against real sites or real
-// screens: captures can contain private information.
+// テストで使う作り物のページ。本物のサイトや本物の画面では絶対に試さない。
+// 撮ったものに、個人の情報が入っていることがあるからだ。
 
 export const SECTION_COLORS = ['#e3f2fd', '#fff3e0', '#e8f5e9', '#fce4ec', '#ede7f6'];
 export const HEADER_COLOR = '#c62828';
 export const FOOTER_COLOR = '#111111';
 
 /**
- * A page with the things that usually go wrong in full-page captures:
- * a fixed header (should appear once, at the top), a block sized in viewport
- * units (should keep the height the user saw), numbered sections in known
- * colors (should all be in place) and a dark footer (should be the last thing
- * in the image).
+ * ページ全体を撮るときによく失敗する要素を入れたページ。
+ * 固定のヘッダー（いちばん上に 1 回だけ写るべき）、viewport の単位で
+ * 大きさを決めたブロック（利用者が見た高さのままであるべき）、
+ * 色が決まっている番号つきの節（すべて所定の位置にあるべき）、
+ * 暗い色のフッター（画像のいちばん最後に来るべき）。
  */
 export function sectionsPage(count, sectionHeight = 800) {
   const sections = Array.from({ length: count }, (_, i) =>
@@ -38,10 +38,10 @@ ${sections}
 }
 
 /**
- * A ruler: every CSS pixel row carries its own row number as a color
- * (red = low byte, green = high byte). Reading the rows back from a capture
- * shows exactly which rows are missing, duplicated or out of order, which is
- * how we check the seams between stitched tiles.
+ * ものさし。CSS ピクセルの行ごとに、その行の番号を色にして持たせる
+ * （赤が下位バイト、緑が上位バイト）。撮った画像から行を読み戻せば、
+ * どの行が抜けたか、重なったか、順番が入れ替わったかが正確に分かる。
+ * つなぎ合わせたタイルの継ぎ目は、こうして確かめる。
  */
 export function rulerPage(rows) {
   return `<!doctype html>
@@ -71,11 +71,11 @@ export const REVEAL_COLOR = '#ef6c00';
 export const CARD_COLOR = '#1565c0';
 
 /**
- * A page that fights back: smooth scrolling, scroll snapping, a header that
- * JavaScript pins only after scrolling, a sticky menu, a bar fixed to the
- * bottom whose styles are all animated, content that fades in as it is
- * scrolled to, and a "fixed" card inside a transformed box, which is not
- * really fixed and has to stay in the picture.
+ * 逆らってくるページ。なめらかなスクロール、スクロールのスナップ、
+ * スクロールされてからはじめて JavaScript が貼りつけるヘッダー、
+ * sticky のメニュー、スタイルがすべてアニメーションする下に固定されたバー、
+ * スクロールで近づくとふわっと現れる内容、そして transform のかかった箱の
+ * 中の「固定」されたカード（本当は固定ではないので、絵の中に残さねばならない）。
  */
 export function trickyPage(footerHeight = 200) {
   const sections = Array.from({ length: 5 }, (_, i) =>
@@ -118,7 +118,7 @@ ${sections}
 </body></html>`;
 }
 
-/** A page that gets longer every time its end is reached, up to a limit. */
+/** 終わりに着くたびに、上限まで長くなっていくページ。 */
 export function growingPage(steps) {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>Clip growing page</title>
@@ -138,10 +138,10 @@ export function growingPage(steps) {
 }
 
 /**
- * A ruler in black and white: every band of four CSS pixels carries its number
- * as bars. Video keeps black and white exact, so this is how we check the
- * seams between filmed screens. The first two of the twenty bars are always
- * white and black, and lie where the mark that tells frames apart is drawn.
+ * 白と黒のものさし。CSS ピクセル 4 本ぶんの帯ごとに、その番号を棒で持たせる。
+ * 動画は白と黒を正確に保つので、動画から取った画面の継ぎ目は、こうして確かめる。
+ * 20 本の棒のうち最初の 2 本は、いつも白と黒で、コマを見分ける印が描かれる
+ * 位置にある。
  */
 export function barsPage(bands) {
   return `<!doctype html>

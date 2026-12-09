@@ -1,25 +1,25 @@
 /**
- * Turns video frames of a page back into the colors of the page.
+ * ページの動画のコマを、ページ本来の色に戻す。
  *
- * Video stores brightness for every pixel but color for every 2 × 2 pixels
- * only, both with fewer steps than RGB has. Converting back gets flat colors
- * wrong by a step or two. But pages use few flat colors, over and over, and
- * some screens are captured exactly as well as filmed. Comparing the two tells
- * which exact color each video color stands for.
+ * 動画は、明るさを 1 ピクセルごとに持つが、色は 2 × 2 ピクセルに 1 つしか
+ * 持たない。しかもどちらも、RGB より段階が少ない。そのまま戻すと、ベタ塗りの
+ * 色が 1〜2 段ずれる。だがページが使うベタ塗りの色は少なく、何度も出てくる。
+ * しかも一部の画面は、動画から取るだけでなく正確にも撮ってある。この 2 つを
+ * 比べれば、動画のどの色が正確などの色にあたるかが分かる。
  *
- * What cannot be recovered is the edge of colored text, where the video has
- * mixed the colors of neighboring pixels, and fine color noise in photos.
+ * 戻せないのは、色のついた文字の縁と、写真の細かい色のざらつきだ。
+ * 縁では、動画が隣のピクセルの色を混ぜてしまっている。
  *
- * A frame is { data, layout, format, width, height }, as VideoFrame.copyTo()
- * leaves it, in I420 or NV12.
+ * コマは { data, layout, format, width, height } の形で、VideoFrame.copyTo() が
+ * 出す形のまま、I420 か NV12 で入る。
  */
 class Palette {
-  /** Video color (Y, U, V in one number) to RGBA in memory order, or 0 if not known. */
+  /** 動画の色（Y、U、V を 1 つの数にしたもの）から、メモリ順の RGBA への対応。分からなければ 0。 */
   #colors = new Uint32Array(1 << 24);
 
   /**
-   * Learns from a screen that was both captured and filmed. `image` is the
-   * capture (an ImageData); its first row is row `firstRow` of the frame.
+   * 正確にも撮り、動画からも取った画面から学ぶ。`image` は撮った画像
+   * （ImageData）で、その最初の行が、コマの `firstRow` 行目にあたる。
    */
   learn(frame, image, firstRow) {
     const { width, height } = image;
@@ -27,7 +27,7 @@ class Palette {
     const { y: lumaAt, u: uAt, v: vAt } = planes(frame);
     const { data } = frame;
 
-    const votes = new Map(); // video color -> Map of exact color -> how often
+    const votes = new Map(); // 動画の色 -> （正確な色 -> 出た回数）の Map
     for (let row = 4; row < height - 5; row += 2) {
       for (let x = 4; x < width - 5; x += 2) {
         const i = row * width + x;
@@ -42,14 +42,14 @@ class Palette {
     }
     for (const [key, seen] of votes) {
       const [color, count] = [...seen].reduce((best, entry) => (entry[1] > best[1] ? entry : best));
-      // The two must be about the same color. If not, the page has changed in between.
+      // 2 つはほぼ同じ色のはずだ。違うなら、その間にページが変わっている。
       if (count >= 4 && isClose(color, convert(key >> 16, (key >> 8) & 255, key & 255))) {
         this.#colors[key] = color;
       }
     }
   }
 
-  /** Returns rows `from` to `end` of a frame, `width` pixels wide, as ImageData. */
+  /** コマの `from` 行から `end` 行までを、幅 `width` ピクセルの ImageData にして返す。 */
   develop(frame, from, end, width) {
     const { data } = frame;
     const { y: lumaAt, u: uAt, v: vAt, step } = planes(frame);
@@ -72,7 +72,7 @@ class Palette {
   }
 }
 
-/** Where the samples of a pixel are in the frame's data. */
+/** あるピクセルの値が、コマのデータのどこにあるか。 */
 function planes({ layout, format }) {
   const [Y, U, V] = layout;
   if (format === 'NV12') {
@@ -91,7 +91,7 @@ function planes({ layout, format }) {
   };
 }
 
-/** BT.709, limited range, to RGBA in memory order (little endian). */
+/** BT.709、リミテッドレンジから、メモリ順（リトルエンディアン）の RGBA へ。 */
 function convert(y, u, v) {
   const c = 76309 * (y - 16) + 32768;
   const d = u - 128;
@@ -106,7 +106,7 @@ function byte(value) {
   return value < 0 ? 0 : value > 255 ? 255 : value;
 }
 
-/** Whether the pixel sits in a patch of one color, clear of its blurred edges. */
+/** そのピクセルが、ぼやけた縁から離れた、1 色のかたまりの中にあるか。 */
 function isFlat(pixels, i, width, color) {
   const up = i - 4 * width;
   const down = i + 5 * width;
