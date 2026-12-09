@@ -11,13 +11,25 @@
  * バージョン 0.1 はそうしていた。だがそうすると、撮るたびに Chrome が
  * 「このブラウザのデバッグを開始しました」という帯を出す。拡張からは消せない。
  *
+ * 画像はクリップボードに入る。右クリックのメニューやショートカットで
+ * 頼まれたときは、ダウンロードフォルダに PNG か JPEG のファイルで保存する。
+ *
  * ブラウザの外には何も出さない。通信もしないし、何も保存しない。
  */
 
-importScripts('yuv.js');
+importScripts('yuv.js', 'filename.js');
 
 const DEFAULT_TITLE = chrome.runtime.getManifest().action.default_title;
 const BADGE_MS = 2500;
+
+/** JPEG のエンコードの画質（0〜1）。文字がくっきり残る高さにしてある。 */
+const JPEG_QUALITY = 0.92;
+
+/** 画像をページへ渡すときの 1 回の大きさ。メッセージ 1 通で運べる量に収めるため。 */
+const FILE_PART_BYTES = 4 * 1024 * 1024;
+
+const CANNOT_SCROLL = 'Chrome does not let extensions scroll this page. Try capturing the visible area.';
+const CANNOT_SAVE = 'Chrome does not let extensions save files from this page. Copy it to the clipboard instead.';
 
 /** Chrome の canvas の大きさの上限。つなぎ合わせた画像の上限でもある。 */
 const MAX_IMAGE_SIDE = 65535;
@@ -51,33 +63,73 @@ const MAX_GROWTH = 1.5;
 /** 撮影は 1 つの制限を分け合うので、1 回に 1 つだけ動かす。 */
 let busy = false;
 
-chrome.action.onClicked.addListener((tab) => run(tab, 'full'));
+chrome.action.onClicked.addListener((tab) => run(tab, { mode: 'full' }));
 
 chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === 'capture-visible') run(tab, 'visible');
+  const action = actionFor(command);
+  if (action) run(tab, action);
 });
+
+/** 画像を保存できるファイルの形式。メニューの項目とコマンドの名前に出てくる形で並べる。 */
+const FORMATS = [['png', 'PNG'], ['jpeg', 'JPEG']];
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'full', title: 'Capture the full page', contexts: ['action'] });
     chrome.contextMenus.create({ id: 'visible', title: 'Capture the visible area', contexts: ['action'] });
+    // Chrome がここに出すのは最大 6 項目まで。サブメニューにして余地を残す。
+    for (const [mode, what] of [['full', 'the full page'], ['visible', 'the visible area']]) {
+      chrome.contextMenus.create({ id: `save-${mode}`, title: `Save ${what} as`, contexts: ['action'] });
+      for (const [format, name] of FORMATS) {
+        chrome.contextMenus.create({ id: `save-${mode}-${format}`, parentId: `save-${mode}`, title: name, contexts: ['action'] });
+      }
+    }
   });
 });
 
-chrome.contextMenus.onClicked.addListener((info, tab) => run(tab, info.menuItemId));
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const action = actionFor(info.menuItemId);
+  if (action) run(tab, action);
+});
 
-/** タブを撮り、画像をクリップボードに入れて、結果を利用者に知らせる。 */
-async function run(tab, mode) {
+/**
+ * メニューの項目やコマンドが頼んでいること。ページのどこを撮るかと、
+ * 保存するファイルの種類（クリップボードなら null）。
+ */
+function actionFor(id) {
+  if (id === 'full' || id === 'visible') return { mode: id, save: null };
+  if (id === 'capture-visible') return { mode: 'visible', save: null };
+  const match = /^save-(full|visible)-(png|jpeg)$/.exec(id);
+  return match ? { mode: match[1], save: `image/${match[2]}` } : null;
+}
+
+/** タブを撮り、画像をクリップボードかファイルに入れて、結果を利用者に知らせる。 */
+async function run(tab, { mode, save = null }) {
   if (tab?.id === undefined || busy) return;
   busy = true;
   const startedAt = performance.now();
+  const startedOn = new Date(); // ファイル名に使う。現地の時刻
   try {
-    const shot = mode === 'visible' ? await captureVisibleArea(tab) : await captureFullPage(tab);
+    // ファイルはページを通して保存する。撮る前に、それができるか確かめる。
+    if (save) await injectPageScript(tab, CANNOT_SAVE);
+    const type = save ?? 'image/png';
+    const shot = mode === 'visible' ? await captureVisibleArea(tab, type) : await captureFullPage(tab, type);
     const capturedAt = performance.now();
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot.png })]);
+    let file = null;
+    if (save) {
+      const now = await chrome.tabs.get(tab.id).catch(() => tab); // タイトルが変わっているかもしれない
+      file = fileName(now.title, now.url, startedOn, type);
+      await saveToFile(tab, shot.image, file);
+    } else {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot.image })]);
+    }
     const totalMs = performance.now() - startedAt;
-    const stats = { mode, ...shot, png: undefined, thumbnail: undefined, copyMs: totalMs - (capturedAt - startedAt), totalMs };
-    console.info(`[clip] copied ${shot.width} × ${shot.height} px in ${Math.round(totalMs)} ms`, stats);
+    const stats = {
+      mode, type, file, ...shot, image: undefined, thumbnail: undefined,
+      bytes: shot.image.size, outputMs: totalMs - (capturedAt - startedAt), totalMs,
+    };
+    const done = file ? `saved ${file},` : 'copied';
+    console.info(`[clip] ${done} ${shot.width} × ${shot.height} px in ${Math.round(totalMs)} ms`, stats);
     await report(tab, { ok: true, ...stats, thumbnail: shot.thumbnail });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -88,10 +140,25 @@ async function run(tab, mode) {
   }
 }
 
+/** convertToBlob() に渡す指定。 */
+function encoding(type) {
+  return type === 'image/jpeg' ? { type, quality: JPEG_QUALITY } : { type };
+}
+
+/** 画像をページに渡す。ページがダウンロードとして保存する（page.js の saveFile を見ること）。 */
+async function saveToFile(tab, blob, name) {
+  await callPage(tab, 'startFile');
+  for (let start = 0; start < blob.size; start += FILE_PART_BYTES) {
+    const bytes = new Uint8Array(await blob.slice(start, start + FILE_PART_BYTES).arrayBuffer());
+    await callPage(tab, 'addToFile', bytesToBase64(bytes));
+  }
+  await callPage(tab, 'saveFile', name, blob.type);
+}
+
 // ------------------------------------------------------------------ 撮影
 
-/** タブでいま見えているところを撮る。 */
-async function captureVisibleArea(tab) {
+/** タブでいま見えているところを、指定の種類の画像として撮る。 */
+async function captureVisibleArea(tab, type) {
   // Chrome 自身のページは、この方法で撮れるがスクリプトは動かせない。
   // だから、消すべき前の知らせもそこには出ていない。
   await injectPageScript(tab).then(() => callPage(tab, 'clearToast')).catch(() => {});
@@ -99,12 +166,18 @@ async function captureVisibleArea(tab) {
   const bitmap = await createImageBitmap(png);
   const { width, height } = bitmap;
   const thumbnail = await makeThumbnail(bitmap, width, height);
+  let image = png;
+  if (type !== 'image/png') {
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0);
+    image = await canvas.convertToBlob(encoding(type));
+  }
   bitmap.close();
-  return { png, thumbnail, width, height, screens: 1, filmed: 0, complete: true };
+  return { image, thumbnail, width, height, screens: 1, filmed: 0, complete: true };
 }
 
-/** ページをスクロールしながら、全体を撮る。 */
-async function captureFullPage(tab) {
+/** ページをスクロールしながら、全体を、指定の種類の画像として撮る。 */
+async function captureFullPage(tab, type) {
   const startedAt = performance.now();
   const fitsInTime = (ms) => performance.now() - startedAt + ms <= limits.exactMs;
   await injectPageScript(tab);
@@ -166,11 +239,11 @@ async function captureFullPage(tab) {
     // 画像にする前にページを元に戻す。長い画像のエンコードは時間がかかる。
     await callPage(tab, 'restore');
     const { canvas, width, height, screens, filmed } = image.finish();
-    const [png, thumbnail] = await Promise.all([
-      canvas.convertToBlob({ type: 'image/png' }),
+    const [encoded, thumbnail] = await Promise.all([
+      canvas.convertToBlob(encoding(type)),
       makeThumbnail(canvas, width, height),
     ]);
-    return { png, thumbnail, width, height, screens, filmed, complete };
+    return { image: encoded, thumbnail, width, height, screens, filmed, complete };
   } finally {
     await callPage(tab, 'restore').catch(() => {}); // 2 回目は何もしない
   }
@@ -450,11 +523,11 @@ async function makeThumbnail(source, width, height) {
 
 // ------------------------------------------------------ ページとのやり取り
 
-async function injectPageScript(tab) {
+async function injectPageScript(tab, reason = CANNOT_SCROLL) {
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['page.js'] });
   } catch {
-    throw new Error('Chrome does not let extensions scroll this page. Try capturing the visible area.');
+    throw new Error(reason);
   }
 }
 
@@ -485,10 +558,13 @@ async function report(tab, outcome) {
   const tabId = tab.id;
   const size = `${outcome.width} × ${outcome.height} px`;
   const what = outcome.mode === 'visible' ? 'Visible area' : 'Full page';
+  const format = outcome.type === 'image/jpeg' ? 'JPEG' : 'PNG';
+  const done = outcome.file ? `Saved as ${format}` : 'Copied to the clipboard';
+  const partly = outcome.file ? 'Saved, but not the whole page' : 'Copied, but not the whole page';
   const toast = outcome.ok
     ? {
         ok: true,
-        title: outcome.complete ? 'Copied to the clipboard' : 'Copied, but not the whole page',
+        title: outcome.complete ? done : partly,
         detail: outcome.complete ? `${what}, ${size}` : `The rest could not be scrolled to. ${size}`,
         thumbnail: outcome.thumbnail,
       }

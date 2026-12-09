@@ -164,6 +164,29 @@ async function captureVisible() {
   return outcome();
 }
 
+/**
+ * 'save-full-png' のようなファイルに保存するコマンドを動かし、結果と、
+ * ファイルの名前と中身を返す。先にボタンを押すこと。本物の押下だけが activeTab を与える。
+ */
+async function save(page, command) {
+  await waitUntil(() => worker.evaluate(() => !busy));
+  const download = page.waitForEvent('download', { timeout: 80_000 });
+  download.catch(() => {}); // どのテストもダウンロードを待つとは限らない
+  await worker.evaluate(async (command) => {
+    globalThis.testOutcome = null;
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    chrome.commands.onCommand.dispatch(command, tab);
+  }, command);
+  const result = await outcome();
+  if (!result.ok) return { result };
+  const file = await download;
+  return { result, name: file.suggestedFilename(), bytes: fs.readFileSync(await file.path()) };
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
+const startsWith = (bytes, signature) => signature.every((byte, i) => bytes[i] === byte);
+
 /** 撮影が Chrome の制限を待ってよい時間。Infinity なら正確な画面だけ、0 ならできるだけ少なく。 */
 function setExactMs(ms) {
   return worker.evaluate((ms) => { limits.exactMs = ms; }, ms);
@@ -182,9 +205,26 @@ function measureSectionsPage(page) {
 
 /** クリップボードの PNG を読んで、中身を報告する。ページの中で動く。 */
 function inspectClipboardImage(page, expected) {
-  return page.evaluate(async (expected) => {
-    const [item] = await navigator.clipboard.read();
-    const bitmap = await createImageBitmap(await item.getType('image/png'));
+  return inspectImage(page, expected, null);
+}
+
+/** 保存した画像のファイルを読んで、中身を報告する。ページの中で動く。 */
+function inspectImageFile(page, expected, bytes) {
+  return inspectImage(page, expected, bytes.toString('base64'));
+}
+
+function inspectImage(page, expected, file) {
+  return page.evaluate(async ({ expected, file }) => {
+    let blob;
+    let types = [];
+    if (file) {
+      blob = new Blob([Uint8Array.fromBase64(file)]);
+    } else {
+      const [item] = await navigator.clipboard.read();
+      types = item.types;
+      blob = await item.getType('image/png');
+    }
+    const bitmap = await createImageBitmap(blob);
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext('2d', { willReadFrequently: true });
     context.drawImage(bitmap, 0, 0);
@@ -204,7 +244,7 @@ function inspectClipboardImage(page, expected) {
       else runs.push({ color, start: y, end: y + 1 });
     }
     return {
-      types: item.types,
+      types,
       width: bitmap.width,
       height: bitmap.height,
       scale,
@@ -214,7 +254,7 @@ function inspectClipboardImage(page, expected) {
       bottomColor: colorAt(Math.round(20 * scale), bitmap.height - Math.round(10 * scale)),
       sectionColors: (expected.sectionCenters ?? []).map((y) => colorAt(Math.round(20 * scale), Math.round(y * scale))),
     };
-  }, expected);
+  }, { expected, file });
 }
 
 /** 画像の左の縁で、ある色が現れる場所。 */
@@ -723,6 +763,99 @@ describe('見えている範囲', () => {
   });
 });
 
+describe('ファイルへの保存', () => {
+  const STAMP = '\\d{4}-\\d{2}-\\d{2} \\d{2}\\.\\d{2}\\.\\d{2}';
+  const JPEG_CLOSE = 8; // JPEG は色を少しずらす。縁の近くがいちばん大きい
+
+  test('ページ全体を、ページの名前を付けた PNG ファイルに保存する', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`);
+    await capture(page); // ボタンの右クリックのメニューを開いたときと同じく、activeTab を与える
+    const expected = await measureSectionsPage(page);
+    const { result, name, bytes } = await save(page, 'save-full-png');
+    assert.equal(result.ok, true, result.reason);
+    assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.png$`));
+    assert.equal(result.file, name);
+    assert.match(result.tooltip, /^Clip: Saved as PNG\. Full page, \d+ × \d+ px$/);
+    assert.ok(startsWith(bytes, PNG_SIGNATURE), 'ファイルは PNG');
+
+    const image = await inspectImageFile(page, expected, bytes);
+    assert.deepEqual([image.width, image.height], [result.width, result.height]);
+    assert.deepEqual(placesOf(image, HEADER_COLOR).map(({ top }) => top), [0], '固定のヘッダーは先頭に 1 回だけ出る');
+    assert.equal(image.topRightColor, HEADER_COLOR, '前の撮影の知らせは画像に写らない');
+    assert.equal(image.bottomColor, FOOTER_COLOR, '画像はフッターで終わる');
+    assert.deepEqual(image.sectionColors, expected.sectionCenters.map((_, i) => SECTION_COLORS[i % SECTION_COLORS.length]));
+    assert.ok(Math.abs(image.height / image.scale - expected.cssHeight) <= 1, '画像はページと同じ高さ');
+    await page.close();
+  });
+
+  test('ページ全体を JPEG ファイルに保存する', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`);
+    await capture(page);
+    const expected = await measureSectionsPage(page);
+    const { result, name, bytes } = await save(page, 'save-full-jpeg');
+    assert.equal(result.ok, true, result.reason);
+    assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.jpg$`));
+    assert.match(result.tooltip, /^Clip: Saved as JPEG\. Full page, \d+ × \d+ px$/);
+    assert.ok(startsWith(bytes, JPEG_SIGNATURE), 'ファイルは JPEG');
+
+    const image = await inspectImageFile(page, expected, bytes);
+    assert.deepEqual([image.width, image.height], [result.width, result.height]);
+    assert.ok(difference(image.bottomColor, FOOTER_COLOR) <= JPEG_CLOSE, `画像はフッターで終わる (${image.bottomColor})`);
+    const wrong = expected.sectionCenters
+      .map((_, i) => ({ section: i, is: image.sectionColors[i], shouldBe: SECTION_COLORS[i % SECTION_COLORS.length] }))
+      .filter(({ is, shouldBe }) => difference(is, shouldBe) > JPEG_CLOSE);
+    assert.deepEqual(wrong, [], 'どの節も、あるべき場所にある');
+    await page.close();
+  });
+
+  test('見えている範囲を JPEG ファイルに保存し、クリップボードには触れない', TIMEOUT, async () => {
+    const page = await openPage(`${ORIGIN}/?sections=3`, { scrollY: 900 });
+    await capture(page);
+    const expected = await page.evaluate(() => ({ cssWidth: innerWidth, cssHeight: innerHeight }));
+    const copied = await inspectClipboardImage(page, expected);
+    const { result, name, bytes } = await save(page, 'save-visible-jpeg');
+    assert.equal(result.ok, true, result.reason);
+    assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.jpg$`));
+    assert.match(result.tooltip, /^Clip: Saved as JPEG\. Visible area, \d+ × \d+ px$/);
+    assert.ok(startsWith(bytes, JPEG_SIGNATURE), 'ファイルは JPEG');
+
+    const image = await inspectImageFile(page, expected, bytes);
+    assert.deepEqual([image.width, image.height], [expected.cssWidth * DEVICE_SCALE, expected.cssHeight * DEVICE_SCALE]);
+    assert.equal(await page.evaluate(() => Math.round(scrollY)), 900, 'ページは動かない');
+    const stillCopied = await inspectClipboardImage(page, expected);
+    assert.deepEqual([stillCopied.width, stillCopied.height], [copied.width, copied.height],
+      'クリップボードには、前にコピーしたページ全体が残っている');
+    await page.close();
+  });
+
+  test('拡張機能が触れないページでは、保存できないと知らせる', TIMEOUT, async () => {
+    const page = await openPage('chrome://version');
+    await capture(page);
+    const { result } = await save(page, 'save-visible-png');
+    assert.equal(result.ok, false);
+    assert.equal(result.badge, '!');
+    assert.match(result.reason, /does not let extensions save files from this page/);
+    await page.close();
+  });
+
+  test('メニューの項目とコマンドが何を頼んでいるかを知っている', TIMEOUT, async () => {
+    const ids = ['full', 'visible', 'capture-visible', 'save-full-png', 'save-full-jpeg', 'save-visible-png',
+      'save-visible-jpeg', 'save-full', 'save-full-gif'];
+    const actions = await worker.evaluate((ids) => ids.map((id) => actionFor(id)), ids);
+    assert.deepEqual(actions, [
+      { mode: 'full', save: null },
+      { mode: 'visible', save: null },
+      { mode: 'visible', save: null },
+      { mode: 'full', save: 'image/png' },
+      { mode: 'full', save: 'image/jpeg' },
+      { mode: 'visible', save: 'image/png' },
+      { mode: 'visible', save: 'image/jpeg' },
+      null, // サブメニューであって、することではない
+      null,
+    ]);
+  });
+});
+
 describe('利用者への知らせ', () => {
   test('撮影のあとに知らせとチェック印を出し、どちらも消す', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
@@ -756,6 +889,15 @@ describe('manifest', () => {
     const commands = await worker.evaluate(() => chrome.commands.getAll());
     const shortcuts = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
     const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
-    assert.deepEqual(shortcuts, { _execute_action: keys[0], 'capture-visible': keys[1] });
+    // 保存には専用のキーを付けない（macOS が ⇧⌘3 と ⇧⌘4 を自分のスクリーンショットに
+    // 使うため）。使いたい人は chrome://extensions/shortcuts で決める。
+    assert.deepEqual(shortcuts, {
+      _execute_action: keys[0],
+      'capture-visible': keys[1],
+      'save-full-png': '',
+      'save-full-jpeg': '',
+      'save-visible-png': '',
+      'save-visible-jpeg': '',
+    });
   });
 });
