@@ -3,7 +3,7 @@
  * 動くので、ページ自身のスクリプトからは見えない。
  *
  * ページをスクロールし、撮っている間はページを見られる形に保ち、
- * 終わったら全部を元に戻し、知らせ（toast）を出す。
+ * 終わったら全部を元に戻し、知らせ（toast）を出し、画像をファイルに保存する。
  *
  * 撮るたびに注入し直す。だから、前の版の拡張が残したものは、
  * これで置き換わる。
@@ -420,9 +420,48 @@
     return element;
   }
 
+  // ------------------------------------------------------------ 保存
+
+  /**
+   * ページの中のリンクを押したときと同じやり方でファイルを保存する。
+   * そうすれば、ダウンロードを扱う権限が要らない。保存先は、Chrome が
+   * 普通のダウンロードと同じに、ダウンロードフォルダにするか、聞いてくる。
+   *
+   * 画像は数十 MB になることがあり、メッセージ 1 通には入らないので、
+   * 何回かに分けて受け取る。
+   */
+  let fileParts = [];
+
+  function startFile() {
+    fileParts = [];
+  }
+
+  function addToFile(base64) {
+    if (typeof Uint8Array.fromBase64 === 'function') {
+      fileParts.push(Uint8Array.fromBase64(base64));
+      return;
+    }
+    const binary = atob(base64);
+    fileParts.push(Uint8Array.from(binary, (character) => character.charCodeAt(0)));
+  }
+
+  function saveFile(name, type) {
+    const blob = new Blob(fileParts, { type });
+    fileParts = [];
+    const url = URL.createObjectURL(blob);
+    // 文書には入れない。ページ自身のスクリプトに、押したことを見せないため。
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    // ダウンロードは押したあとに blob を読む。十分な時間を与える。
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return blob.size;
+  }
+
   // ------------------------------------------------------------ 入り口
 
-  const functions = { prepare, scrollTo, showMark, restore, clearToast, showToast };
+  const functions = { prepare, scrollTo, showMark, restore, clearToast, showToast, startFile, addToFile, saveFile };
 
   globalThis.clipPage = {
     /** 注入したコードの例外は Chrome が握りつぶすので、代わりに返す。 */
