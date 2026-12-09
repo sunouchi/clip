@@ -452,8 +452,9 @@ describe(`exact screens (device scale ${DEVICE_SCALE})`, () => {
 
 describe(`filmed screens (device scale ${DEVICE_SCALE})`, () => {
   // Filmed screens show the same things in the same places, in colors that can
-  // be a step or two off.
-  const CLOSE = 3;
+  // be a few steps off (the video encoder on Linux is off by up to 4; the
+  // section colors are at least 15 apart, so 6 still tells them apart).
+  const CLOSE = 6;
 
   test('leaves short pages exact', TIMEOUT, async () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
