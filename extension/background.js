@@ -1,17 +1,17 @@
 /**
- * Clip: capture the entire page and copy it to the clipboard with one press.
+ * Clip: ページ全体を撮って、ボタンを 1 回押すだけでクリップボードに入れる。
  *
- * The page is scrolled from top to bottom and joined from screens into one
- * PNG. Screens come from tabs.captureVisibleTab(), which is exact but limited
- * to two per second. On long pages, screens that would have to wait for that
- * limit are filmed through tabCapture instead, and their colors corrected with
- * what the exact screens show (see yuv.js).
+ * ページを上から下までスクロールし、画面をつなぎ合わせて 1 枚の PNG にする。
+ * 画面は tabs.captureVisibleTab() で撮る。正確に撮れるが、1 秒に 2 回までしか
+ * 撮れない。長いページでは、その制限を待つことになる画面を、代わりに
+ * tabCapture で動画から取る。そして、色は正確に撮った画面に合わせて直す
+ * （yuv.js を見ること）。
  *
- * Rendering the whole page at once through chrome.debugger is faster still,
- * and version 0.1 did that. But Chrome then shows a "started debugging this
- * browser" bar on every capture, and extensions cannot hide it.
+ * chrome.debugger でページ全体を一度に描かせれば、もっと速い。
+ * バージョン 0.1 はそうしていた。だがそうすると、撮るたびに Chrome が
+ * 「このブラウザのデバッグを開始しました」という帯を出す。拡張からは消せない。
  *
- * Nothing leaves the browser. No network requests, no storage.
+ * ブラウザの外には何も出さない。通信もしないし、何も保存しない。
  */
 
 importScripts('yuv.js');
@@ -19,35 +19,36 @@ importScripts('yuv.js');
 const DEFAULT_TITLE = chrome.runtime.getManifest().action.default_title;
 const BADGE_MS = 2500;
 
-/** Limits of a canvas in Chrome, and so of a joined image. */
+/** Chrome の canvas の大きさの上限。つなぎ合わせた画像の上限でもある。 */
 const MAX_IMAGE_SIDE = 65535;
 const MAX_IMAGE_AREA = 16384 * 16384;
 
-/** How soon to try again when Chrome says we are capturing too fast. */
+/** 撮るのが速すぎると Chrome に言われたとき、何ミリ秒後にやり直すか。 */
 const QUOTA_RETRY_MS = 25;
 
 /**
- * As long as a capture can be done within this time, wait for Chrome's rate
- * limit and capture screens exactly. That is enough for about six screens. On
- * longer pages, the screens there is no time to wait for are filmed.
+ * この時間の中で撮り終えられるうちは、Chrome の 1 秒に 2 回までの制限を
+ * 待って、画面を正確に撮る。画面 6 枚ほどまでなら足りる。
+ * それより長いページでは、待つ時間のない画面を動画から取る。
  */
 const limits = { exactMs: 2500 };
 
-/** The longest wait for the rate limit, and how long filming a screen takes. */
+/** 制限を待つ最長の時間と、画面 1 枚を動画から取るのにかかる時間。 */
 const QUOTA_WAIT_MS = 1000;
 const FILM_MS = 120;
 
-/** How long to wait for video to start, and for a frame, before going on without. */
+/** 動画の開始とコマを待つ時間。これを過ぎたら動画なしで先へ進む。 */
 const VIDEO_START_MS = 2000;
 const VIDEO_FRAME_MS = 1000;
 
 /**
- * Pages can grow while we scroll (lazy images, endless feeds). Follow them up
- * to this many times the height they had at the start, then stop.
+ * ページはスクロール中に伸びることがある（遅れて読み込む画像、終わらない
+ * フィードなど）。伸びたぶんは、始めの高さのこの倍率までは追いかけ、
+ * それを超えたら止める。
  */
 const MAX_GROWTH = 1.5;
 
-/** Captures share one rate limit, so run one at a time. */
+/** 撮影は 1 つの制限を分け合うので、1 回に 1 つだけ動かす。 */
 let busy = false;
 
 chrome.action.onClicked.addListener((tab) => run(tab, 'full'));
@@ -65,7 +66,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.contextMenus.onClicked.addListener((info, tab) => run(tab, info.menuItemId));
 
-/** Captures the tab, puts the image on the clipboard and tells the user how it went. */
+/** タブを撮り、画像をクリップボードに入れて、結果を利用者に知らせる。 */
 async function run(tab, mode) {
   if (tab?.id === undefined || busy) return;
   busy = true;
@@ -87,12 +88,12 @@ async function run(tab, mode) {
   }
 }
 
-// --------------------------------------------------------------- capturing
+// ------------------------------------------------------------------ 撮影
 
-/** Captures what is visible in the tab right now. */
+/** タブでいま見えているところを撮る。 */
 async function captureVisibleArea(tab) {
-  // Chrome's own pages can be captured like this but not scripted, so there
-  // is no earlier toast to clear on them.
+  // Chrome 自身のページは、この方法で撮れるがスクリプトは動かせない。
+  // だから、消すべき前の知らせもそこには出ていない。
   await injectPageScript(tab).then(() => callPage(tab, 'clearToast')).catch(() => {});
   const png = await captureScreen(tab);
   const bitmap = await createImageBitmap(png);
@@ -102,7 +103,7 @@ async function captureVisibleArea(tab) {
   return { png, thumbnail, width, height, screens: 1, filmed: 0, complete: true };
 }
 
-/** Scrolls through the page and captures all of it. */
+/** ページをスクロールしながら、全体を撮る。 */
 async function captureFullPage(tab) {
   const startedAt = performance.now();
   const fitsInTime = (ms) => performance.now() - startedAt + ms <= limits.exactMs;
@@ -122,12 +123,12 @@ async function captureFullPage(tab) {
         const view = await callPage(tab, 'scrollTo', y);
         const bottom = image.plan(view);
         if (bottom === null) {
-          complete = false; // the page would not scroll any further
+          complete = false; // ページがこれ以上スクロールしなかった
           break;
         }
 
-        // The last screen is always exact: it is drawn in full, so the mark
-        // that tells frames apart would show.
+        // 最後の画面は必ず正確に撮る。全体を描くので、コマを見分ける印が
+        // そのまま写ってしまうからだ。
         const screensLeft = Math.ceil((view.pageHeight - bottom) / (view.viewportHeight - view.seam));
         let png = await tryCaptureScreen(tab);
         if (!png && fitsInTime(QUOTA_WAIT_MS + screensLeft * FILM_MS)) png = await captureScreen(tab);
@@ -136,13 +137,13 @@ async function captureFullPage(tab) {
         if (!png && !frame) png = await captureScreen(tab);
 
         if (png) {
-          // Decode and draw while the next screen is being scrolled into place.
+          // 次の画面をスクロールしている間に、デコードして描く。
           const previous = drawing;
           drawing = (async () => {
             await previous;
             await image.draw(png, view);
           })();
-          drawing.catch(() => {}); // reported by the await below
+          drawing.catch(() => {}); // 失敗は下の await で報告される
         }
         if (frame) image.addFrame(frame, view, { exact: Boolean(png) });
 
@@ -152,7 +153,7 @@ async function captureFullPage(tab) {
         showProgress(tab, bottom / view.pageHeight);
         if (view.atBottom) break;
         if (bottom >= maxHeight) {
-          complete = false; // an endless page
+          complete = false; // 終わらないページ
           break;
         }
         y = Math.floor(bottom) - 1;
@@ -162,7 +163,7 @@ async function captureFullPage(tab) {
     }
     await drawing;
 
-    // Put the page back before encoding; encoding a long image takes a while.
+    // 画像にする前にページを元に戻す。長い画像のエンコードは時間がかかる。
     await callPage(tab, 'restore');
     const { canvas, width, height, screens, filmed } = image.finish();
     const [png, thumbnail] = await Promise.all([
@@ -171,11 +172,11 @@ async function captureFullPage(tab) {
     ]);
     return { png, thumbnail, width, height, screens, filmed, complete };
   } finally {
-    await callPage(tab, 'restore').catch(() => {}); // does nothing the second time
+    await callPage(tab, 'restore').catch(() => {}); // 2 回目は何もしない
   }
 }
 
-/** Takes one PNG of the visible part of the tab, waiting for Chrome's rate limit if needed. */
+/** タブの見えているところを PNG で 1 枚撮る。必要なら Chrome の制限を待つ。 */
 async function captureScreen(tab) {
   for (;;) {
     const png = await tryCaptureScreen(tab);
@@ -184,7 +185,7 @@ async function captureScreen(tab) {
   }
 }
 
-/** Takes one PNG of the visible part of the tab, or returns null if Chrome's rate limit is in the way. */
+/** タブの見えているところを PNG で 1 枚撮る。Chrome の制限に引っかかったら null を返す。 */
 async function tryCaptureScreen(tab) {
   await requireActive(tab);
   let dataUrl;
@@ -199,15 +200,15 @@ async function tryCaptureScreen(tab) {
   return new Blob([bytes], { type: 'image/png' });
 }
 
-/** Reads the size of a PNG from its header. */
+/** PNG の大きさをヘッダーから読む。 */
 async function pngSize(png) {
   const header = new DataView(await png.slice(0, 24).arrayBuffer());
   return { width: header.getUint32(16), height: header.getUint32(20) };
 }
 
 /**
- * captureVisibleTab() captures whichever tab is in front. Make sure that is
- * still the one we were asked to capture.
+ * captureVisibleTab() は、いちばん手前にあるタブを撮る。それがまだ、
+ * 撮るように頼まれたタブであることを確かめる。
  */
 async function requireActive(tab) {
   const now = await chrome.tabs.get(tab.id).catch(() => null);
@@ -215,7 +216,7 @@ async function requireActive(tab) {
   if (!now.active || now.windowId !== tab.windowId) throw new Error('You switched to another tab.');
 }
 
-/** How tall an image of this width can be. */
+/** この幅の画像が、どこまで高くできるか。 */
 function maxImageHeight(width) {
   return Math.min(MAX_IMAGE_SIDE, Math.floor(MAX_IMAGE_AREA / width));
 }
@@ -228,15 +229,15 @@ function checkImageSize(width, height) {
 }
 
 /**
- * Films the tab, for screens that cannot be captured right away.
+ * すぐには撮れない画面のために、タブを動画から取る。
  *
- * Only ever a help: if video cannot be started or a frame does not come, it
- * closes, and every screen is captured exactly, just more slowly.
+ * あくまで助けだ。動画が始まらないときやコマが来ないときは閉じて、
+ * 全部の画面を正確に撮る。そのぶん遅くなるだけだ。
  */
 class Video {
   #tab;
   #opening = null;
-  #state = 'unused'; // then 'opening', 'open' and 'closed'
+  #state = 'unused'; // このあと 'opening'、'open'、'closed' になる
   #mark = 0;
 
   constructor(tab) {
@@ -251,9 +252,9 @@ class Video {
     return this.#state === 'opening' || this.#state === 'open';
   }
 
-  /** Starts filming at exactly the size of the screens, in the background. */
+  /** 画面とぴったり同じ大きさで、裏で動画から取り始める。 */
   open({ width, height }) {
-    if (width % 2 || height % 2) return; // video comes in even sizes only
+    if (width % 2 || height % 2) return; // 動画は偶数の大きさしか扱えない
     this.#state = 'opening';
     this.#opening = within(VIDEO_START_MS, this.#start(width, height)).then(
       () => { if (this.#state === 'opening') this.#state = 'open'; },
@@ -270,13 +271,13 @@ class Video {
     });
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: this.#tab.id });
     await this.#send('start', { streamId, width, height });
-    if (this.#state !== 'opening') await closeOffscreenDocument(); // started too late
+    if (this.#state !== 'opening') await closeOffscreenDocument(); // 開始が間に合わなかった
   }
 
-  /** Returns a frame of what is on screen now, or null. */
+  /** いま画面にあるもののコマを返す。取れなければ null。 */
   async film(view) {
-    // While we wait, nothing moves but the mark. Without it, the first frame
-    // may never come.
+    // 待っている間、動くのは印だけになる。これがないと、最初のコマが
+    // いつまでも来ないことがある。
     if (this.#state === 'opening') await callPage(this.#tab, 'showMark', 0);
     await this.#opening;
     if (!this.isOpen) return null;
@@ -328,23 +329,23 @@ async function closeOffscreenDocument() {
 }
 
 /**
- * Joins screens, top to bottom, into one image.
+ * 画面を上から下へつなぎ合わせて、1 枚の画像にする。
  *
- * plan() decides which rows of a screen are new; draw() paints them. They are
- * separate so that scrolling can go on while screens are still being decoded.
+ * plan() は、画面のどの行が新しいかを決める。draw() はそれを描く。
+ * 分けてあるのは、画面のデコード中もスクロールを進められるようにするためだ。
  */
 class TallImage {
   #canvas = null;
   #context = null;
-  #rows = 0; // image rows spoken for so far
+  #rows = 0; // ここまでに割り当てた画像の行数
   #screens = 0;
-  #lastScreen = Infinity; // the first row of the last screen, once there is one
-  #filmed = []; // frames to be developed into the image
-  #samples = []; // frames of screens that were captured exactly, too
+  #lastScreen = Infinity; // 最後の画面の先頭の行（最後の画面が決まってから入る）
+  #filmed = []; // 画像に現像するコマ
+  #samples = []; // 正確にも撮った画面のコマ
 
   /**
-   * Returns how far down the page the image reaches with this screen, in CSS
-   * pixels, or null if the screen shows nothing new.
+   * この画面を足すと、画像がページのどこまで届くかを、CSS ピクセルで返す。
+   * この画面に新しいものが何もなければ null。
    */
   plan(view) {
     const top = Math.round(view.scrollY * view.scale);
@@ -352,8 +353,8 @@ class TallImage {
     const margin = view.atBottom ? 0 : Math.ceil(view.seam * view.scale);
     const end = top + visible - margin;
     if (end <= this.#rows) return null;
-    // Draw the last screen in full, over the rows it shares with the one
-    // before it: only there are things pinned to the bottom of the window shown.
+    // 最後の画面は、1 つ前の画面と重なる行も含めて全部描く。
+    // 窓の下に貼りついたものが写るのは、そこだけだからだ。
     const from = view.atBottom ? Math.min(top, this.#rows) : this.#rows;
     view.rows = { top, from: Math.max(from, top), end };
     if (view.atBottom) this.#lastScreen = view.rows.from;
@@ -362,7 +363,7 @@ class TallImage {
     return end / view.scale;
   }
 
-  /** Adds a video frame, either of a new screen or of one that was also captured exactly. */
+  /** 動画のコマを足す。新しい画面のものでも、正確にも撮った画面のものでもよい。 */
   addFrame(frame, view, { exact }) {
     (exact ? this.#samples : this.#filmed).push({ frame, view });
   }
@@ -376,14 +377,14 @@ class TallImage {
     bitmap.close();
   }
 
-  /** Returns the finished image, cut to the rows that were captured. */
+  /** 撮れた行までで切った、出来上がりの画像を返す。 */
   finish() {
     const filmed = this.#filmed.length;
     this.#developFrames();
     return { ...this.#resize(this.#rows), screens: this.#screens, filmed };
   }
 
-  /** Paints the filmed screens, last, with everything the exact ones have to tell. */
+  /** 動画から取った画面を、最後に描く。正確に撮った画面から分かることを全部使う。 */
   #developFrames() {
     if (this.#filmed.length === 0) return;
     const palette = new Palette();
@@ -402,12 +403,12 @@ class TallImage {
     this.#filmed = [];
   }
 
-  /** The rows of a screen, short of those the last screen was drawn over. */
+  /** 画面の行のうち、最後の画面が上から描かれた行を除いたもの。 */
   #rowsOf({ rows: { top, from, end } }) {
     return { top, from, end: Math.min(end, this.#lastScreen) };
   }
 
-  /** Makes sure the canvas reaches down to `end`, with room for the rest of the page if possible. */
+  /** canvas が `end` まで届くようにする。できれば、ページの残りの分の余地も取る。 */
   #fit(width, end, pageEnd) {
     checkImageSize(width, end);
     const height = Math.min(maxImageHeight(width), Math.max(end, pageEnd));
@@ -431,11 +432,11 @@ class TallImage {
   }
 }
 
-/** A small picture of the image for the toast, as base64 PNG. Tall images are cut at the bottom. */
+/** 知らせに載せる、画像の小さな絵。base64 の PNG にする。縦に長い画像は下を切る。 */
 async function makeThumbnail(source, width, height) {
   const WIDTH = 128;
   const HEIGHT = 160;
-  // Show the whole page if that leaves it wide enough to recognize.
+  // 見分けがつく幅が残るなら、ページ全体を見せる。
   const scale = Math.max(Math.min(WIDTH / width, HEIGHT / height), 56 / width);
   const w = Math.max(1, Math.round(width * scale));
   const h = Math.max(1, Math.min(HEIGHT, Math.round(height * scale)));
@@ -447,7 +448,7 @@ async function makeThumbnail(source, width, height) {
   return bytesToBase64(new Uint8Array(await blob.arrayBuffer()));
 }
 
-// ------------------------------------------------------- talking to the page
+// ------------------------------------------------------ ページとのやり取り
 
 async function injectPageScript(tab) {
   try {
@@ -457,20 +458,20 @@ async function injectPageScript(tab) {
   }
 }
 
-/** Calls a function that page.js defined in the page's isolated world. */
+/** page.js がページの隔離された世界に定義した関数を呼ぶ。 */
 async function callPage(tab, name, ...args) {
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: (name, args) => globalThis.clipPage.call(name, args),
     args: [name, args],
   });
-  // Chrome swallows exceptions thrown by injected code, so page.js returns them.
+  // 注入したコードの例外は Chrome が握りつぶすので、page.js が返してくる。
   if (!result) throw new Error('The page went away.');
   if (result.error) throw new Error(result.error);
   return result.value;
 }
 
-// --------------------------------------------------------- telling the user
+// ------------------------------------------------------------ 利用者への知らせ
 
 function showProgress(tab, fraction) {
   const percent = Math.min(99, Math.round(fraction * 100));
@@ -479,7 +480,7 @@ function showProgress(tab, fraction) {
   chrome.action.setBadgeText({ tabId: tab.id, text: `${percent}%` }).catch(() => {});
 }
 
-/** Says how the capture went: a toast in the page, and a badge and tooltip on the button. */
+/** 撮影の結果を知らせる。ページの中の知らせと、ボタンのバッジと吹き出しで伝える。 */
 async function report(tab, outcome) {
   const tabId = tab.id;
   const size = `${outcome.width} × ${outcome.height} px`;
@@ -493,7 +494,7 @@ async function report(tab, outcome) {
       }
     : { ok: false, title: 'Could not capture this page', detail: outcome.reason };
 
-  // No toast on pages that cannot be scripted. The badge is all there is.
+  // スクリプトを動かせないページには知らせを出さない。バッジだけになる。
   const toasted = callPage(tab, 'showToast', toast).catch(() => {});
   try {
     await chrome.action.setBadgeBackgroundColor({ tabId, color: outcome.ok ? '#1a7f37' : '#cf222e' });
@@ -501,23 +502,23 @@ async function report(tab, outcome) {
     await chrome.action.setBadgeText({ tabId, text: outcome.ok ? '✓' : '!' });
     await chrome.action.setTitle({ tabId, title: `Clip: ${toast.title}. ${toast.detail}` });
   } catch {
-    return; // The tab was closed while we were capturing.
+    return; // 撮っている間にタブが閉じられた。
   }
   await toasted;
   setTimeout(() => {
-    if (busy) return; // another capture is using the badge
+    if (busy) return; // 別の撮影がバッジを使っている
     chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
     if (outcome.ok) chrome.action.setTitle({ tabId, title: DEFAULT_TITLE }).catch(() => {});
   }, BADGE_MS);
 }
 
-// ------------------------------------------------------------------- helpers
+// ------------------------------------------------------------------ 補助
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Settles like the promise, or rejects if that takes too long. */
+/** その promise と同じ結果で終わる。時間がかかりすぎたら失敗にする。 */
 function within(ms, promise) {
   let timer;
   const timeout = new Promise((resolve, reject) => {

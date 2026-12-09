@@ -1,15 +1,15 @@
 /**
- * Films the tab being captured. Runs in an offscreen document, because a
- * service worker cannot receive video.
+ * 撮っているタブを動画から取る。offscreen document の中で動く。
+ * service worker は動画を受け取れないからだ。
  *
- * The frames go to the service worker and nowhere else. Nothing is recorded.
+ * コマは service worker にだけ渡し、ほかには出さない。録画はしない。
  */
 
 const channel = new BroadcastChannel('clip-video');
 
-let latest = null; // the newest frame
-let wanted = null; // the request waiting for its frame
-let queue = Promise.resolve(); // one thing at a time, so that frames are not closed while in use
+let latest = null; // いちばん新しいコマ
+let wanted = null; // コマを待っている依頼
+let queue = Promise.resolve(); // 1 度に 1 つだけ動かす。使っている途中のコマを閉じてしまわないため
 
 const handlers = {
   async start({ streamId, width, height }) {
@@ -32,7 +32,7 @@ const handlers = {
     watch(reader);
   },
 
-  /** Sends the first frame that shows the given mark. The service worker gives up if none comes. */
+  /** 指定された印が写っている最初のコマを送る。来なければ service worker があきらめる。 */
   async grab(request) {
     wanted = request;
     await run(deliver);
@@ -66,7 +66,7 @@ async function deliver() {
   channel.postMessage({ mark, frame: { data, layout, format, width, height } });
 }
 
-/** Reads the mark that page.js drew: a white cell, a black cell, then eight cells of a number. */
+/** page.js が描いた印を読む。白のマス、黒のマス、そのあとに数を表す 8 マス。 */
 async function readMark(frame, { left, row, cell, cells }) {
   const x = Math.floor(left / 2) * 2;
   const y = Math.floor(row / 2) * 2;
