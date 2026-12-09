@@ -2,7 +2,7 @@
   "name": "clip",
   "version": "0.3.0",
   "private": true,
-  "description": "Chrome extension that captures the entire page and copies it to the clipboard with one press.",
+  "description": "ページ全体を撮って、ボタン一つでクリップボードにコピーする Chrome 拡張機能",
   "license": "MIT",
   "type": "module",
   "scripts": {
