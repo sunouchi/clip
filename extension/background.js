@@ -11,15 +11,17 @@
  * バージョン 0.1 はそうしていた。だがそうすると、撮るたびに Chrome が
  * 「このブラウザのデバッグを開始しました」という帯を出す。拡張からは消せない。
  *
- * 画像はクリップボードに入る。右クリックのメニューやショートカットで
- * 頼まれたときは、ダウンロードフォルダに PNG か JPEG のファイルで保存する。
+ * 画像は、クリップボードに入る。または、ダウンロードフォルダに PNG か
+ * JPEG のファイルとして保存する。どちらにするかは、ツールバーのボタンなら
+ * 設定ページで選ぶ。メニューとショートカットは、項目ごとに決まっている
+ * （撮り方の一覧は actions.js）。
  *
- * ブラウザの外には何も出さない。通信もしないし、何も保存しない。
+ * ブラウザの外には何も出さない。通信もしない。保存するのは、ツールバーの
+ * ボタンの撮り方の設定だけで、chrome.storage.local に置く。
  */
 
-importScripts('yuv.js', 'filename.js');
+importScripts('yuv.js', 'filename.js', 'actions.js');
 
-const DEFAULT_TITLE = chrome.runtime.getManifest().action.default_title;
 const BADGE_MS = 2500;
 
 /** JPEG のエンコードの画質（0〜1）。文字がくっきり残る高さにしてある。 */
@@ -63,49 +65,68 @@ const MAX_GROWTH = 1.5;
 /** 撮影は 1 つの制限を分け合うので、1 回に 1 つだけ動かす。 */
 let busy = false;
 
-chrome.action.onClicked.addListener((tab) => run(tab, { mode: 'full' }));
+// ツールバーのボタンと、そのショートカット（_execute_action）は、
+// 設定ページで選んだ撮り方で撮る。
+chrome.action.onClicked.addListener(async (tab) => run(tab, await getButtonAction()));
 
+// ボタンの設定に関係なく、いつも同じ撮り方をするショートカット。
 chrome.commands.onCommand.addListener((command, tab) => {
-  const action = actionFor(command);
+  const action = actionById(COMMAND_ACTIONS[command]);
   if (action) run(tab, action);
 });
 
-/** 画像を保存できるファイルの形式。メニューの項目とコマンドの名前に出てくる形で並べる。 */
-const FORMATS = [['png', 'PNG'], ['jpeg', 'JPEG']];
-
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'full', title: 'Capture the full page', contexts: ['action'] });
-    chrome.contextMenus.create({ id: 'visible', title: 'Capture the visible area', contexts: ['action'] });
-    // Chrome がここに出すのは最大 6 項目まで。サブメニューにして余地を残す。
-    for (const [mode, what] of [['full', 'the full page'], ['visible', 'the visible area']]) {
-      chrome.contextMenus.create({ id: `save-${mode}`, title: `Save ${what} as`, contexts: ['action'] });
-      for (const [format, name] of FORMATS) {
-        chrome.contextMenus.create({ id: `save-${mode}-${format}`, parentId: `save-${mode}`, title: name, contexts: ['action'] });
+    for (const area of ['full', 'visible']) {
+      for (const action of ACTIONS.filter((one) => one.area === area && one.output === 'clipboard')) {
+        chrome.contextMenus.create({ id: action.id, title: action.title, contexts: ['action'] });
+      }
+    }
+    // Chrome がここに出すのは最大 6 項目まで。保存はサブメニューにして余地を残す。
+    for (const [area, what] of [['full', 'the full page'], ['visible', 'the visible area']]) {
+      const saves = ACTIONS.filter((one) => one.area === area && one.output !== 'clipboard');
+      const parentId = `save-${area}`;
+      chrome.contextMenus.create({ id: parentId, title: `Save ${what} as`, contexts: ['action'] });
+      for (const action of saves) {
+        chrome.contextMenus.create({ id: action.id, parentId, title: action.output.toUpperCase(), contexts: ['action'] });
       }
     }
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  const action = actionFor(info.menuItemId);
+  const action = actionById(info.menuItemId);
   if (action) run(tab, action);
 });
 
-/**
- * メニューの項目やコマンドが頼んでいること。ページのどこを撮るかと、
- * 保存するファイルの種類（クリップボードなら null）。
- */
-function actionFor(id) {
-  if (id === 'full' || id === 'visible') return { mode: id, save: null };
-  if (id === 'capture-visible') return { mode: 'visible', save: null };
-  const match = /^save-(full|visible)-(png|jpeg)$/.exec(id);
-  return match ? { mode: match[1], save: `image/${match[2]}` } : null;
+/** ツールバーのボタンがすること。設定ページで選んだもの。 */
+async function getButtonAction() {
+  const stored = await chrome.storage.local.get(BUTTON_KEY).catch(() => ({}));
+  return buttonAction(stored);
 }
 
-/** タブを撮り、画像をクリップボードかファイルに入れて、結果を利用者に知らせる。 */
-async function run(tab, { mode, save = null }) {
+/**
+ * ボタンのツールチップに、することを言わせる。撮ったことのあるタブには
+ * そのタブ専用のツールチップがあるので、そちらも直す。
+ */
+async function updateButtonTitle() {
+  const title = buttonTitle(await getButtonAction());
+  await chrome.action.setTitle({ title }).catch(() => {});
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  await Promise.all(tabs.map(({ id }) => chrome.action.setTitle({ tabId: id, title }).catch(() => {})));
+}
+
+chrome.runtime.onStartup.addListener(updateButtonTitle);
+chrome.runtime.onInstalled.addListener(updateButtonTitle);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && BUTTON_KEY in changes) updateButtonTitle();
+});
+
+/** タブを撮り、画像を撮り方が決めた行き先（クリップボードかファイル）に入れて、結果を利用者に知らせる。 */
+async function run(tab, action) {
   if (tab?.id === undefined || busy) return;
+  const mode = action.area;
+  const save = saveType(action);
   busy = true;
   const startedAt = performance.now();
   const startedOn = new Date(); // ファイル名に使う。現地の時刻
@@ -581,10 +602,10 @@ async function report(tab, outcome) {
     return; // 撮っている間にタブが閉じられた。
   }
   await toasted;
-  setTimeout(() => {
+  setTimeout(async () => {
     if (busy) return; // 別の撮影がバッジを使っている
     chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
-    if (outcome.ok) chrome.action.setTitle({ tabId, title: DEFAULT_TITLE }).catch(() => {});
+    if (outcome.ok) chrome.action.setTitle({ tabId, title: buttonTitle(await getButtonAction()) }).catch(() => {});
   }, BADGE_MS);
 }
 

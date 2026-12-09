@@ -4,7 +4,7 @@
   "description": "Capture the entire page and copy it to the clipboard with one press, or save it as PNG or JPEG. Nothing leaves your browser.",
   "version": "0.3.0",
   "minimum_chrome_version": "157",
-  "permissions": ["activeTab", "scripting", "clipboardWrite", "contextMenus", "tabCapture", "offscreen"],
+  "permissions": ["activeTab", "scripting", "clipboardWrite", "contextMenus", "tabCapture", "offscreen", "storage"],
   "icons": {
     "16": "icons/16.png",
     "32": "icons/32.png",
@@ -13,6 +13,10 @@
   },
   "background": {
     "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "action": {
     "default_title": "Clip: capture the full page to the clipboard",
@@ -27,7 +31,7 @@
         "default": "Ctrl+Shift+1",
         "mac": "Command+Shift+1"
       },
-      "description": "Capture the full page to the clipboard"
+      "description": "Capture as the toolbar button does (the full page to the clipboard, unless changed in the options)"
     },
     "capture-visible": {
       "suggested_key": {
@@ -35,6 +39,9 @@
         "mac": "Command+Shift+2"
       },
       "description": "Capture the visible area to the clipboard"
+    },
+    "capture-full": {
+      "description": "Capture the full page to the clipboard"
     },
     "save-full-png": {
       "description": "Save the full page as PNG"
