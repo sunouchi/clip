@@ -12,6 +12,9 @@
   const TOAST_ATTRIBUTE = 'data-clip-toast';
   const MARK_ATTRIBUTE = 'data-clip-mark';
   const MARK_CELLS = 10; // 白が 1 つ、黒が 1 つ、あとの 8 つが数を表す
+  /** 撮る前に画像を読み込ませるとき、流すのに使う時間と、そのあと画像を待つ時間の上限。 */
+  const PRELOAD_SCROLL_MS = 5000;
+  const PRELOAD_IMAGES_MS = 3000;
   const SCROLL_KEYS = new Set([
     ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
   ]);
@@ -80,6 +83,39 @@
     await nextPaint();
     throwIfCanceled();
     return describeView();
+  }
+
+  /**
+   * 撮る前に、ページの終わりまで 1 画面ずつ流して、近づくまで読み込まない
+   * 画像（loading="lazy" や、スクロールを見て src を入れるスクリプト）に
+   * 読み込みを始めさせる。画面ごとには待たず、通り過ぎたあとで、まとめて
+   * 届くのを待つ。そのほうが、画像が並んで届くので速い。
+   *
+   * 時間がかかりすぎるページでは、途中で切り上げて撮る。終わらないページ
+   * では、maxHeight（CSS ピクセル）で止める。撮影と同じく、Esc でやめられる。
+   * 最後に先頭へ戻り、そのときのページの高さを返す。
+   */
+  async function preload(maxHeight) {
+    throwIfCanceled();
+    const startedAt = performance.now();
+    const elapsed = () => performance.now() - startedAt;
+    jumpTo(0);
+    await nextPaint();
+    for (;;) {
+      throwIfCanceled();
+      if (isAtBottom() || elapsed() > PRELOAD_SCROLL_MS) break;
+      const root = scroller();
+      const from = window.scrollY;
+      if (from + root.clientHeight >= maxHeight) break;
+      jumpTo(from + root.clientHeight);
+      await nextPaint();
+      if (window.scrollY <= from) break; // これ以上スクロールしない
+    }
+    await waitForImages(PRELOAD_IMAGES_MS, { anywhere: true });
+    throwIfCanceled();
+    jumpTo(0);
+    await nextPaint();
+    return scroller().scrollHeight;
   }
 
   function describeView() {
@@ -303,10 +339,16 @@
     }
   }
 
-  async function waitForImages(limitMs) {
+  /**
+   * 読み込み中の画像が届くのを、limitMs まで待つ。ふだんは窓に見えている画像
+   * だけを待つ。anywhere が true なら、ページのどこにある画像でも待つ
+   * （大きさのない、隠れた画像は除く）。
+   */
+  async function waitForImages(limitMs, { anywhere = false } = {}) {
     const loading = [...document.images].filter((image) => {
       if (image.complete) return false;
-      const { top, bottom } = image.getBoundingClientRect();
+      const { top, bottom, width, height } = image.getBoundingClientRect();
+      if (anywhere) return width > 0 && height > 0;
       return bottom > 0 && top < window.innerHeight;
     });
     if (loading.length === 0) return;
@@ -461,7 +503,7 @@
 
   // ------------------------------------------------------------ 入り口
 
-  const functions = { prepare, scrollTo, showMark, restore, clearToast, showToast, startFile, addToFile, saveFile };
+  const functions = { prepare, preload, scrollTo, showMark, restore, clearToast, showToast, startFile, addToFile, saveFile };
 
   globalThis.clipPage = {
     /** 注入したコードの例外は Chrome が握りつぶすので、代わりに返す。 */

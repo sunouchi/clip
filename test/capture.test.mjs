@@ -18,8 +18,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import {
-  BAR_COLOR, CARD_COLOR, FOOTER_COLOR, HEADER_COLOR, REVEAL_COLOR, SECTION_COLORS, STICKY_COLOR,
-  barsPage, growingPage, rulerPage, sectionsPage, trickyPage,
+  BAR_COLOR, CARD_COLOR, FOOTER_COLOR, HEADER_COLOR, PICTURE_COLOR, REVEAL_COLOR, SECTION_COLORS, STICKY_COLOR,
+  barsPage, growingPage, lazyImagesPage, pictureSvg, rulerPage, sectionsPage, trickyPage,
 } from './pages.mjs';
 
 const EXTENSION = fileURLToPath(new URL('../extension', import.meta.url));
@@ -48,9 +48,23 @@ before(async () => {
       '--enable-unsafe-extension-debugging', // Extensions.triggerAction のため
     ],
   });
-  await context.route('**://clip.test/**', (route) => {
-    const query = new URL(route.request().url()).searchParams;
+  await context.route('**://clip.test/**', async (route) => {
+    const url = new URL(route.request().url());
+    const query = url.searchParams;
+    if (url.pathname === '/picture.svg') {
+      // 遅れて読み込む画像。指定の時間だけ遅らせて返す。
+      await new Promise((resolve) => setTimeout(resolve, Number(query.get('delay') ?? 0)));
+      return route.fulfill({
+        headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' },
+        body: pictureSvg(),
+      }).catch(() => {}); // 待っている間にページが閉じられたとき
+    }
     let body = sectionsPage(Number(query.get('sections') ?? 3));
+    if (query.has('lazy')) {
+      body = lazyImagesPage({
+        how: query.get('lazy'), delay: Number(query.get('delay') ?? 0), token: query.get('token') ?? '',
+      });
+    }
     if (query.has('ruler')) body = rulerPage(Number(query.get('ruler')));
     if (query.has('bars')) body = barsPage(Number(query.get('bars')));
     if (query.has('tricky')) body = trickyPage(Number(query.get('footer') ?? 200));
@@ -1020,18 +1034,173 @@ describe('設定', () => {
     await waitUntil(() => page.locator('input[value="full-png"]').isChecked());
 
     const rows = page.locator('#shortcuts tr');
-    await waitUntil(async () => (await rows.count()) === 7);
+    await waitUntil(async () => (await rows.count()) === 8);
     const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
     assert.equal(await page.locator('[data-command="_execute_action"] kbd').textContent(), keys[0]);
     assert.equal(await page.locator('[data-command="capture-visible"] kbd').textContent(), keys[1]);
     assert.equal(await page.locator('[data-command="capture-full"] td').textContent(), 'Not set');
     assert.equal(await page.locator('[data-command="save-full-jpeg"] td').textContent(), 'Not set');
+    assert.equal(await page.locator('[data-command="capture-full-preloaded"] td').textContent(), 'Not set');
 
     await page.locator('#change-shortcuts').click();
     await waitUntil(() => context.pages().some((other) => other.url() === 'chrome://extensions/shortcuts'));
     for (const other of context.pages()) if (other.url().startsWith('chrome://extensions')) await other.close();
     await page.close();
     await forgetChoice();
+  });
+
+  test('設定ページで、撮る前に画像を読み込ませるかを選べる。最初は選ばれていない', TIMEOUT, async () => {
+    await forgetChoice();
+    const id = new URL(worker.url()).host;
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${id}/options.html`);
+    const box = page.locator('#preload');
+    await box.waitFor();
+    assert.equal(await box.isChecked(), false, '最初は、撮る前に読み込ませない');
+
+    await box.check();
+    await waitUntil(() => worker.evaluate(async () => (await chrome.storage.local.get('preload')).preload === true));
+    await waitUntil(async () => (await page.locator('#preload-saved').textContent()) === 'Saved.');
+
+    // 開き直すと、選んだものが出る。
+    await page.reload();
+    await waitUntil(() => page.locator('#preload').isChecked());
+
+    await page.locator('#preload').uncheck();
+    await waitUntil(() => worker.evaluate(async () => (await chrome.storage.local.get('preload')).preload === false));
+    await page.close();
+    await forgetChoice();
+  });
+});
+
+describe(`遅れて読み込む画像 (device scale ${DEVICE_SCALE})`, () => {
+  /** 遅い画像が届くまでの時間。撮影が画面ごとに画像を待つ 300 ms の 5 倍。 */
+  const SLOW_MS = 1500;
+  /** 動画から取った画面は色が数段ずれる。画像の緑と枠の白は、それよりずっと離れている。 */
+  const CLOSE = 16;
+  let opened = 0;
+
+  const setPreload = (on) => worker.evaluate((on) => chrome.storage.local.set({ preload: on }), on);
+  const forgetSettings = () => worker.evaluate(() => chrome.storage.local.clear());
+
+  /** 遅れて読み込む画像のページを開く。画像はキャッシュされないよう、ページごとに別のものにする。 */
+  function openLazyPage(how, delay, options) {
+    opened++;
+    return openPage(`${ORIGIN}/?lazy=${how}&delay=${delay}&token=${opened}-${Date.now()}`, options);
+  }
+
+  /** 画像の枠の真ん中が、ページのどこにあるか。 */
+  function measureLazyPage(page) {
+    return page.evaluate(() => ({
+      cssWidth: document.documentElement.clientWidth,
+      cssHeight: document.documentElement.scrollHeight,
+      sectionCenters: [...document.querySelectorAll('.frame')].map((frame) =>
+        Math.round(frame.getBoundingClientRect().top + window.scrollY + frame.offsetHeight / 2)),
+    }));
+  }
+
+  /** クリップボードの画像で、空白のまま（白い枠だけ）写った画像の番号。 */
+  async function blankPictures(page, expected) {
+    const image = await inspectClipboardImage(page, expected);
+    return image.sectionColors
+      .map((color, i) => ({ i, color }))
+      .filter(({ color }) => difference(color, PICTURE_COLOR) > CLOSE);
+  }
+
+  after(forgetSettings);
+
+  for (const how of ['lazy', 'script']) {
+    test(`${how}: すぐ届く画像は、撮る前に読み込ませなくても、どれも写る`, TIMEOUT, async () => {
+      await forgetSettings();
+      const page = await openLazyPage(how, 0);
+      const expected = await measureLazyPage(page);
+      assert.equal(expected.sectionCenters.length, 4);
+      const result = await capture(page);
+      assert.equal(result.ok, true, result.reason);
+      assert.equal(result.complete, true);
+      assert.equal(result.preloaded, false, '最初は、撮る前に読み込ませない');
+      assert.deepEqual(await blankPictures(page, expected), []);
+      await page.close();
+    });
+  }
+
+  for (const how of ['lazy', 'script']) {
+    test(`${how}: 設定で選ぶと、撮る前にページの終わりまで流し、遅く届く画像も写す`, TIMEOUT, async (t) => {
+      await setPreload(true);
+      try {
+        const page = await openLazyPage(how, SLOW_MS, { scrollY: 300 });
+        const expected = await measureLazyPage(page);
+        const result = await capture(page);
+        assert.equal(result.ok, true, result.reason);
+        assert.equal(result.complete, true);
+        assert.equal(result.preloaded, true);
+        assert.ok(result.preloadMs > 0);
+        assert.deepEqual(await blankPictures(page, expected), [], 'どの画像も空白にならない');
+        assert.ok(Math.abs(result.height / DEVICE_SCALE - expected.cssHeight) <= 1, '画像はページと同じ高さ');
+        assert.equal(await page.evaluate(() => Math.round(scrollY)), 300, 'スクロールの位置は元に戻る');
+        t.diagnostic(`${how}: 読み込ませるのに ${Math.round(result.preloadMs)} ms、全体で ${Math.round(result.totalMs)} ms`);
+        await page.close();
+      } finally {
+        await forgetSettings();
+      }
+    });
+  }
+
+  test('画像を読み込ませてから撮るショートカットは、設定に関係なくそうする', TIMEOUT, async () => {
+    await forgetSettings();
+    // ボタンは見えている範囲を撮るようにしておく。ボタンを押しても、下の画像は読み込まれない。
+    await worker.evaluate(() => chrome.storage.local.set({ button: { area: 'visible', output: 'clipboard' } }));
+    try {
+      const page = await openLazyPage('script', SLOW_MS);
+      await capture(page); // 本物の押下だけが activeTab を与える
+      const expected = await measureLazyPage(page);
+      await waitUntil(() => worker.evaluate(() => !busy));
+      await worker.evaluate(async () => {
+        globalThis.testOutcome = null;
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        chrome.commands.onCommand.dispatch('capture-full-preloaded', tab);
+      });
+      const result = await outcome();
+      assert.equal(result.ok, true, result.reason);
+      assert.equal(result.mode, 'full');
+      assert.equal(result.file, null, 'クリップボードへ入れる');
+      assert.equal(result.preloaded, true);
+      assert.deepEqual(await blankPictures(page, expected), []);
+      await page.close();
+    } finally {
+      await forgetSettings();
+    }
+  });
+
+  test('撮る前に読み込ませる設定は、見えている範囲を撮るときには何もしない', TIMEOUT, async () => {
+    await setPreload(true);
+    try {
+      const page = await openLazyPage('lazy', 0, { scrollY: 900 });
+      await capture(page);
+      const result = await captureVisible();
+      assert.equal(result.ok, true, result.reason);
+      assert.equal(result.preloaded, false);
+      assert.equal(await page.evaluate(() => Math.round(scrollY)), 900, 'ページは動かない');
+      await page.close();
+    } finally {
+      await forgetSettings();
+    }
+  });
+
+  test('撮る前に読み込ませないと、遅く届く画像がいくつ空白になるかを測る（判定はしない）', TIMEOUT, async (t) => {
+    await forgetSettings();
+    for (const how of ['lazy', 'script']) {
+      const page = await openLazyPage(how, SLOW_MS);
+      const expected = await measureLazyPage(page);
+      const result = await capture(page);
+      assert.equal(result.ok, true, result.reason);
+      assert.equal(result.preloaded, false);
+      const blank = await blankPictures(page, expected);
+      // 機械によって揺れるので、数は合否にしない。
+      t.diagnostic(`${how}: ${SLOW_MS} ms かかる画像 ${expected.sectionCenters.length} 枚のうち ${blank.length} 枚が空白。`
+        + `撮るのに ${Math.round(result.totalMs)} ms`);
+      await page.close();
+    }
   });
 });
 
@@ -1075,6 +1244,7 @@ describe('manifest', () => {
       _execute_action: keys[0],
       'capture-visible': keys[1],
       'capture-full': '', // ボタンの設定に関係なくページ全体を撮る。最初はキーなし
+      'capture-full-preloaded': '', // 撮る前に画像を読み込ませる。最初はキーなし
       'save-full-png': '',
       'save-full-jpeg': '',
       'save-visible-png': '',

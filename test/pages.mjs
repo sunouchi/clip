@@ -137,6 +137,58 @@ export function growingPage(steps) {
 </body></html>`;
 }
 
+export const PICTURE_COLOR = '#2e7d32';
+export const PICTURE_FRAME_COLOR = '#ffffff';
+
+/** 遅れて読み込む画像の中身。一色で塗った絵。 */
+export function pictureSvg() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300" preserveAspectRatio="none">`
+    + `<rect width="400" height="300" fill="${PICTURE_COLOR}"/></svg>`;
+}
+
+/**
+ * スクロールして近づくまで画像を読み込まないページ。画像は、背の高い
+ * 間隔をあけて並ぶ。画像が届くまでは、白い枠だけが見える。
+ *
+ * how が 'lazy' なら、ブラウザの loading="lazy" に任せる。'script' なら、
+ * IntersectionObserver で窓に入ったのを見てから src を入れる（よくある
+ * スクリプトのやり方）。画像は /picture.svg で、delay ミリ秒遅れて届く。
+ * token はキャッシュを分けるためのもの。
+ *
+ * 間隔は、Chrome が loading="lazy" を先に読み始める距離（最大 2,500 px）より
+ * 長くしてある。開いた時点では、どの画像も読み込まれていない。
+ */
+export function lazyImagesPage({ count = 4, gap = 4000, how = 'lazy', delay = 0, token = '' } = {}) {
+  const source = (i) => `/picture.svg?delay=${delay}&i=${i}&token=${encodeURIComponent(token)}`;
+  const picture = (i) => how === 'lazy'
+    ? `<img loading="lazy" src="${source(i)}" width="400" height="300" alt="">`
+    : `<img data-src="${source(i)}" width="400" height="300" alt="">`;
+  const blocks = Array.from({ length: count }, (_, i) =>
+    `<div class="gap" style="background:${SECTION_COLORS[i % SECTION_COLORS.length]}"></div>
+<div class="frame">${picture(i)}</div>`).join('\n');
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>Clip lazy images (${how})</title>
+<style>
+  html, body { margin: 0 }
+  .gap { height: ${gap}px }
+  .frame { height: 300px; background: ${PICTURE_FRAME_COLOR} }
+  img { display: block; width: 100%; height: 300px }
+  footer { height: 100px; background: ${FOOTER_COLOR} }
+</style></head>
+<body>
+${blocks}
+<footer></footer>
+<script>
+  const observer = new IntersectionObserver((entries) => entries.forEach((entry) => {
+    if (!entry.isIntersecting) return;
+    entry.target.src = entry.target.dataset.src;
+    observer.unobserve(entry.target);
+  }));
+  document.querySelectorAll('img[data-src]').forEach((image) => observer.observe(image));
+</script>
+</body></html>`;
+}
+
 /**
  * 白と黒のものさし。CSS ピクセル 4 本ぶんの帯ごとに、その番号を棒で持たせる。
  * 動画は白と黒を正確に保つので、動画から取った画面の継ぎ目は、こうして確かめる。

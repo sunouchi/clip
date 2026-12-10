@@ -33,6 +33,31 @@ const COMMAND_ACTIONS = {
   'save-visible-jpeg': 'visible-jpeg',
 };
 
+/**
+ * 撮る前に、ページの終わりまで一度流して、遅れて読み込む画像に読み込ませるか
+ * の設定を置く場所。true のときだけそうする。最初は何もしない（速さを優先する）。
+ * ページ全体を撮るときだけに効く。
+ */
+const PRELOAD_KEY = 'preload';
+
+/**
+ * 設定に関係なく、撮る前に画像を読み込ませてから、ページ全体をクリップボードへ
+ * 撮るコマンド。撮り方の一覧（ACTIONS）には入れない。範囲と行き先は
+ * 'full-clipboard' と同じで、撮る前にすることだけが違うからだ。
+ */
+const PRELOAD_COMMAND = 'capture-full-preloaded';
+const PRELOAD_COMMAND_ACTION = 'full-clipboard';
+
+/** chrome.storage.local に入っているものから、撮る前に画像を読み込ませるかを返す。 */
+function wantsPreload(stored) {
+  return stored?.[PRELOAD_KEY] === true;
+}
+
+/** この設定にするために、保存するもの。 */
+function storedPreload(on) {
+  return { [PRELOAD_KEY]: on === true };
+}
+
 /** この id の撮り方。なければ null。 */
 function actionById(id) {
   return ACTIONS.find((action) => action.id === id) ?? null;
@@ -65,4 +90,5 @@ function buttonTitle(action) {
 
 Object.assign(globalThis, {
   ACTIONS, DEFAULT_ACTION, BUTTON_KEY, COMMAND_ACTIONS, actionById, saveType, buttonAction, storedButton, buttonTitle,
+  PRELOAD_KEY, PRELOAD_COMMAND, PRELOAD_COMMAND_ACTION, wantsPreload, storedPreload,
 });

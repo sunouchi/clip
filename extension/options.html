@@ -38,7 +38,7 @@
   .note {
     color: GrayText;
   }
-  #saved {
+  #saved, #preload-saved {
     min-height: 1.5em;
     color: #1a7f37;
   }
@@ -67,6 +67,11 @@
 <fieldset id="button" aria-labelledby="button-heading"></fieldset>
 <p id="saved" role="status"></p>
 <p class="note">Every way is also in the menu you get by right-clicking the toolbar button. Files go to the downloads folder, named after the page and the time.</p>
+
+<h2>Images that load late</h2>
+<label><input type="checkbox" id="preload"> Before capturing the full page, scroll to the end to load all images</label>
+<p id="preload-saved" role="status"></p>
+<p class="note">Slower, but fewer blank images on pages that load images only when you scroll near them. To do this only sometimes, leave it off and set a key for “Load all images first, then capture the full page to the clipboard” below.</p>
 
 <h2>Shortcuts</h2>
 <table>
