@@ -113,7 +113,7 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 
 ## 開発
 
-拡張機能は素の JavaScript で、ビルドの工程も依存パッケージもありません。`extension/` が、そのまま Chrome に読み込まれます。アイコンは、`design/` の SVG ファイルから描き出しています。
+拡張機能は素の JavaScript で、ビルドの工程も依存パッケージもありません。`extension/` が、そのまま Chrome に読み込まれます。アイコンは、`design/` の SVG ファイルから描き出しています。16・32 ピクセルは `icon-small.svg` から、48・128 ピクセルは `icon.svg` から描きます。SVG を変えたら、`npm run icons` で `extension/icons/` の PNG を書き出し直します。PNG が SVG と同じ絵かは、`npm run icons:check` で確かめられます。
 
 テストは、本物の Chromium に拡張機能を読み込み、作り物のページでボタンを押し、クリップボードから画像を読み戻して、ピクセルを確かめます。
 
