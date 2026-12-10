@@ -17,7 +17,8 @@
  * （撮り方の一覧は actions.js）。
  *
  * ブラウザの外には何も出さない。通信もしない。保存するのは、ツールバーの
- * ボタンの撮り方の設定だけで、chrome.storage.local に置く。
+ * ボタンの撮り方と、撮る前に画像を読み込ませるかの設定だけで、
+ * chrome.storage.local に置く。
  */
 
 importScripts('yuv.js', 'filename.js', 'actions.js');
@@ -71,6 +72,11 @@ chrome.action.onClicked.addListener(async (tab) => run(tab, await getButtonActio
 
 // ボタンの設定に関係なく、いつも同じ撮り方をするショートカット。
 chrome.commands.onCommand.addListener((command, tab) => {
+  // 設定に関係なく、撮る前に画像を読み込ませる。
+  if (command === PRELOAD_COMMAND) {
+    run(tab, actionById(PRELOAD_COMMAND_ACTION), { preload: true });
+    return;
+  }
   const action = actionById(COMMAND_ACTIONS[command]);
   if (action) run(tab, action);
 });
@@ -122,8 +128,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && BUTTON_KEY in changes) updateButtonTitle();
 });
 
-/** タブを撮り、画像を撮り方が決めた行き先（クリップボードかファイル）に入れて、結果を利用者に知らせる。 */
-async function run(tab, action) {
+/** 撮る前に画像を読み込ませる設定になっているか。 */
+async function getPreloadSetting() {
+  const stored = await chrome.storage.local.get(PRELOAD_KEY).catch(() => ({}));
+  return wantsPreload(stored);
+}
+
+/**
+ * タブを撮り、画像を撮り方が決めた行き先（クリップボードかファイル）に入れて、結果を利用者に知らせる。
+ * options.preload が true なら、設定に関係なく、撮る前に画像を読み込ませる（ページ全体のときだけ）。
+ */
+async function run(tab, action, options = {}) {
   if (tab?.id === undefined || busy) return;
   const mode = action.area;
   const save = saveType(action);
@@ -134,7 +149,8 @@ async function run(tab, action) {
     // ファイルはページを通して保存する。撮る前に、それができるか確かめる。
     if (save) await injectPageScript(tab, CANNOT_SAVE);
     const type = save ?? 'image/png';
-    const shot = mode === 'visible' ? await captureVisibleArea(tab, type) : await captureFullPage(tab, type);
+    const preload = mode === 'full' && (options.preload === true || (await getPreloadSetting()));
+    const shot = mode === 'visible' ? await captureVisibleArea(tab, type) : await captureFullPage(tab, type, { preload });
     const capturedAt = performance.now();
     let file = null;
     if (save) {
@@ -194,19 +210,36 @@ async function captureVisibleArea(tab, type) {
     image = await canvas.convertToBlob(encoding(type));
   }
   bitmap.close();
-  return { image, thumbnail, width, height, screens: 1, filmed: 0, complete: true };
+  return { image, thumbnail, width, height, screens: 1, filmed: 0, complete: true, preloaded: false, preloadMs: 0 };
 }
 
-/** ページをスクロールしながら、全体を、指定の種類の画像として撮る。 */
-async function captureFullPage(tab, type) {
-  const startedAt = performance.now();
-  const fitsInTime = (ms) => performance.now() - startedAt + ms <= limits.exactMs;
+/**
+ * ページをスクロールしながら、全体を、指定の種類の画像として撮る。
+ *
+ * preload が true なら、撮る前にページの終わりまで一度流して、遅れて読み込む
+ * 画像に読み込ませる（page.js の preload を見ること）。撮影そのものも上から
+ * 下へスクロールするが、画面ごとに画像を待つのは短い。遅い画像が空白で写る
+ * のを減らす代わりに、そのぶん遅くなる。
+ */
+async function captureFullPage(tab, type, { preload = false } = {}) {
   await injectPageScript(tab);
   const page = await callPage(tab, 'prepare');
   try {
     checkImageSize(page.width * page.scale, page.height * page.scale);
-    const image = new TallImage();
+    // 終わらないページで止める高さは、流す前の高さから決める。
     const maxHeight = page.height * MAX_GROWTH;
+    let preloadMs = 0;
+    if (preload) {
+      const loadingFrom = performance.now();
+      showProgress(tab, 0);
+      const height = await callPage(tab, 'preload', maxHeight);
+      checkImageSize(page.width * page.scale, Math.min(height, maxHeight) * page.scale);
+      preloadMs = performance.now() - loadingFrom;
+    }
+    // 読み込ませた時間は、正確に撮るための時間には数えない。
+    const startedAt = performance.now();
+    const fitsInTime = (ms) => performance.now() - startedAt + ms <= limits.exactMs;
+    const image = new TallImage();
     const video = new Video(tab);
     let y = 0;
     let complete = true;
@@ -264,7 +297,7 @@ async function captureFullPage(tab, type) {
       canvas.convertToBlob(encoding(type)),
       makeThumbnail(canvas, width, height),
     ]);
-    return { image: encoded, thumbnail, width, height, screens, filmed, complete };
+    return { image: encoded, thumbnail, width, height, screens, filmed, complete, preloaded: preload, preloadMs };
   } finally {
     await callPage(tab, 'restore').catch(() => {}); // 2 回目は何もしない
   }

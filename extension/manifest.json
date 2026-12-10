@@ -43,6 +43,9 @@
     "capture-full": {
       "description": "Capture the full page to the clipboard"
     },
+    "capture-full-preloaded": {
+      "description": "Load all images first, then capture the full page to the clipboard"
+    },
     "save-full-png": {
       "description": "Save the full page as PNG"
     },
