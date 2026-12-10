@@ -6,6 +6,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "icons": "node scripts/render-icons.mjs",
+    "icons:check": "node scripts/render-icons.mjs --check",
     "test": "node --test --test-concurrency=1 'test/*.test.mjs'",
     "test:retina": "CLIP_TEST_DEVICE_SCALE=2 node --test --test-concurrency=1 'test/*.test.mjs'",
     "test:standard": "CLIP_TEST_DEVICE_SCALE=1 node --test --test-concurrency=1 'test/*.test.mjs'"
