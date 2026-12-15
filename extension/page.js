@@ -341,14 +341,19 @@
 
   /**
    * 読み込み中の画像が届くのを、limitMs まで待つ。ふだんは窓に見えている画像
-   * だけを待つ。anywhere が true なら、ページのどこにある画像でも待つ
-   * （大きさのない、隠れた画像は除く）。
+   * だけを待つ。anywhere が true なら、上下はページのどこにある画像でも待つ。
+   *
+   * anywhere のときも、表示されていない画像（display: none の中など）と、
+   * 横に窓の外へ外れた画像（カルーセルの隠れた絵など）は待たない。
+   * loading="lazy" のそれらは近づくまで読み込みを始めないので、待つと
+   * 上限まで止まるだけになる。大きさで見分けてはいけない。width と height
+   * の指定のない画像は、届くまで高さが 0 になる。
    */
   async function waitForImages(limitMs, { anywhere = false } = {}) {
     const loading = [...document.images].filter((image) => {
       if (image.complete) return false;
-      const { top, bottom, width, height } = image.getBoundingClientRect();
-      if (anywhere) return width > 0 && height > 0;
+      const { top, bottom, left, right } = image.getBoundingClientRect();
+      if (anywhere) return image.checkVisibility() && right >= 0 && left <= window.innerWidth;
       return bottom > 0 && top < window.innerHeight;
     });
     if (loading.length === 0) return;

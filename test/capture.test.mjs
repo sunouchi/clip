@@ -63,6 +63,7 @@ before(async () => {
     if (query.has('lazy')) {
       body = lazyImagesPage({
         how: query.get('lazy'), delay: Number(query.get('delay') ?? 0), token: query.get('token') ?? '',
+        sized: query.get('sized') !== '0',
       });
     }
     if (query.has('ruler')) body = rulerPage(Number(query.get('ruler')));
@@ -1083,10 +1084,14 @@ describe(`遅れて読み込む画像 (device scale ${DEVICE_SCALE})`, () => {
   const setPreload = (on) => worker.evaluate((on) => chrome.storage.local.set({ preload: on }), on);
   const forgetSettings = () => worker.evaluate(() => chrome.storage.local.clear());
 
-  /** 遅れて読み込む画像のページを開く。画像はキャッシュされないよう、ページごとに別のものにする。 */
-  function openLazyPage(how, delay, options) {
+  /**
+   * 遅れて読み込む画像のページを開く。画像はキャッシュされないよう、ページごとに別のものにする。
+   * options.sized が false なら、画像の高さを指定しない（pages.mjs の lazyImagesPage を見ること）。
+   */
+  function openLazyPage(how, delay, options = {}) {
     opened++;
-    return openPage(`${ORIGIN}/?lazy=${how}&delay=${delay}&token=${opened}-${Date.now()}`, options);
+    const sized = options.sized === false ? '&sized=0' : '';
+    return openPage(`${ORIGIN}/?lazy=${how}&delay=${delay}${sized}&token=${opened}-${Date.now()}`, options);
   }
 
   /** 画像の枠の真ん中が、ページのどこにあるか。 */
@@ -1166,6 +1171,48 @@ describe(`遅れて読み込む画像 (device scale ${DEVICE_SCALE})`, () => {
       assert.equal(result.file, null, 'クリップボードへ入れる');
       assert.equal(result.preloaded, true);
       assert.deepEqual(await blankPictures(page, expected), []);
+      await page.close();
+    } finally {
+      await forgetSettings();
+    }
+  });
+
+  test('撮る前に読み込ませるときは、高さの指定がなく届くまで高さが 0 の画像も、届くのを待つ', TIMEOUT, async (t) => {
+    await forgetSettings();
+    // ボタンは見えている範囲を撮るようにしておく。押してもページはスクロールしない。
+    await worker.evaluate(() => chrome.storage.local.set({ button: { area: 'visible', output: 'clipboard' } }));
+    try {
+      const page = await openLazyPage('lazy', SLOW_MS, { sized: false });
+      const opening = await page.evaluate(() => [...document.images].map((image) => ({
+        complete: image.complete, height: image.getBoundingClientRect().height,
+      })));
+      assert.equal(opening.length, 4);
+      assert.deepEqual(opening.map(({ complete }) => complete), [false, false, false, false], '開いた時点では、どれも届いていない');
+      // 高さが 0 になることは Chrome の描き方によるので、合否にはせず控えるだけにする。
+      t.diagnostic(`届く前の画像の高さ: ${opening.map(({ height }) => height).join(', ')} px`);
+
+      await capture(page); // 本物の押下だけが activeTab を与える
+      await waitUntil(() => worker.evaluate(() => !busy));
+      // 撮影の前段だけを動かす。そのあとの撮影の間に画像が届いてしまうと、待ったかどうかが分からないからだ。
+      const preloadMs = await worker.evaluate(async () => {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        await injectPageScript(tab);
+        await callPage(tab, 'prepare');
+        const startedAt = performance.now();
+        await callPage(tab, 'preload', Number.MAX_SAFE_INTEGER);
+        return performance.now() - startedAt;
+      });
+      try {
+        const loaded = await page.evaluate(() => [...document.images].map((image) => image.complete));
+        assert.deepEqual(loaded, [true, true, true, true], '読み込ませ終えたときには、どの画像も届いている');
+        assert.equal(await page.evaluate(() => Math.round(scrollY)), 0, '終えたら先頭へ戻る');
+      } finally {
+        await worker.evaluate(async () => {
+          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          await callPage(tab, 'restore');
+        });
+      }
+      assert.ok(preloadMs < 5000 + 3000 + 2000, `流すのと待つのの上限の中で終わる（${Math.round(preloadMs)} ms）`);
       await page.close();
     } finally {
       await forgetSettings();

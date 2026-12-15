@@ -155,14 +155,19 @@ export function pictureSvg() {
  * スクリプトのやり方）。画像は /picture.svg で、delay ミリ秒遅れて届く。
  * token はキャッシュを分けるためのもの。
  *
+ * sized が false なら、画像に高さを指定しない（width・height の属性も、CSS の
+ * 高さもない）。よくあるページと同じく、画像は届くまで高さが 0 になる。
+ * 届くと 400 × 300 になり、枠にちょうど収まるので、ほかの位置は動かない。
+ *
  * 間隔は、Chrome が loading="lazy" を先に読み始める距離（最大 2,500 px）より
  * 長くしてある。開いた時点では、どの画像も読み込まれていない。
  */
-export function lazyImagesPage({ count = 4, gap = 4000, how = 'lazy', delay = 0, token = '' } = {}) {
+export function lazyImagesPage({ count = 4, gap = 4000, how = 'lazy', delay = 0, token = '', sized = true } = {}) {
   const source = (i) => `/picture.svg?delay=${delay}&i=${i}&token=${encodeURIComponent(token)}`;
+  const size = sized ? ' width="400" height="300"' : ' class="unsized"';
   const picture = (i) => how === 'lazy'
-    ? `<img loading="lazy" src="${source(i)}" width="400" height="300" alt="">`
-    : `<img data-src="${source(i)}" width="400" height="300" alt="">`;
+    ? `<img loading="lazy" src="${source(i)}"${size} alt="">`
+    : `<img data-src="${source(i)}"${size} alt="">`;
   const blocks = Array.from({ length: count }, (_, i) =>
     `<div class="gap" style="background:${SECTION_COLORS[i % SECTION_COLORS.length]}"></div>
 <div class="frame">${picture(i)}</div>`).join('\n');
@@ -173,6 +178,7 @@ export function lazyImagesPage({ count = 4, gap = 4000, how = 'lazy', delay = 0,
   .gap { height: ${gap}px }
   .frame { height: 300px; background: ${PICTURE_FRAME_COLOR} }
   img { display: block; width: 100%; height: 300px }
+  img.unsized { width: 400px; height: auto }
   footer { height: 100px; background: ${FOOTER_COLOR} }
 </style></head>
 <body>

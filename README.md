@@ -93,7 +93,7 @@ Clip は、そのほとんどを直します。正確に撮った画面と見比
 - いつもそうするには、設定で **Before capturing the full page, scroll to the end to load all images** を選びます。
 - ときどきだけそうするには、設定はそのままにして、**Load all images first, then capture the full page to the clipboard** にキーを決めます（`chrome://extensions/shortcuts`）。最初はキーがありません。
 
-`<img>` ではない画像（CSS の背景画像など）は、届くのを待ちません。
+`<img>` ではない画像（CSS の背景画像など）は、届くのを待ちません。撮る前に読み込ませるときも、表示されていない画像と、横に画面の外へ外れた画像（カルーセルの隠れた絵など）は待ちません。近づくまで読み込まないので、待っても届かないからです。
 
 ### もっと速くしない理由
 
