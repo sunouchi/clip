@@ -65,7 +65,7 @@ test('拡張機能は、撮るように頼まれたタブのほかには、ど�
   for (const permission of ['unlimitedStorage', 'downloads', 'history', 'cookies', 'webRequest', 'tabs', 'debugger']) {
     assert.ok(!permissions.includes(permission), `manifest.json は ${permission} を求めない`);
   }
-  assert.ok(permissions.includes('storage'), 'storage は、ボタンの撮り方の設定のために求める');
+  assert.ok(permissions.includes('storage'), 'storage は、ボタンの撮り方などの設定のために求める');
 });
 
 test('拡張機能には、何かを送ったり、読み込んだりするコードが無く、保存するのはボタンの設定だけ', () => {
@@ -100,15 +100,16 @@ test('拡張機能には、何かを送ったり、読み込んだりするコ�
   }
 });
 
-test('設定を保存するのは設定ページだけで、保存するのはボタンの撮り方だけ', () => {
+test('設定を保存するのは設定ページだけで、保存するのはボタンの撮り方と、撮る前に画像を読み込ませるかだけ', () => {
   for (const name of fs.readdirSync(new URL('../extension/', import.meta.url)).filter((file) => file.endsWith('.js'))) {
     const code = read(`extension/${name}`);
     for (const [, argument] of code.matchAll(/chrome\.storage\.local\.set\((.*)\);/g)) {
       assert.equal(name, 'options.js', `${name} は設定を保存しない`);
-      assert.match(argument, /^storedButton\(action\)$/, 'ボタンの撮り方だけを保存する');
+      assert.match(argument, /^(storedButton\(action\)|storedPreload\(preload\.checked\))$/,
+        'ボタンの撮り方と、撮る前に画像を読み込ませるかだけを保存する');
     }
     for (const [, argument] of code.matchAll(/chrome\.storage\.local\.get\(([^)]*)\)/g)) {
-      assert.equal(argument, 'BUTTON_KEY', 'ボタンの撮り方だけを読む');
+      assert.match(argument, /^(BUTTON_KEY|PRELOAD_KEY)$/, 'ボタンの撮り方と、撮る前に画像を読み込ませるかだけを読む');
     }
   }
 });

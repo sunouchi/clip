@@ -9,7 +9,37 @@ const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(new URL('../extension/actions.js', import.meta.url), 'utf8'), context);
 const {
   ACTIONS, DEFAULT_ACTION, BUTTON_KEY, COMMAND_ACTIONS, actionById, saveType, buttonAction, storedButton, buttonTitle,
+  PRELOAD_KEY, PRELOAD_COMMAND, PRELOAD_COMMAND_ACTION, wantsPreload, storedPreload,
 } = context;
+
+test('撮る前に画像を読み込ませるのは、最初はしない', () => {
+  assert.equal(wantsPreload({}), false);
+  assert.equal(wantsPreload(undefined), false);
+  assert.equal(wantsPreload(null), false);
+});
+
+test('撮る前に画像を読み込ませるのは、true が保存されているときだけ', () => {
+  assert.equal(wantsPreload({ [PRELOAD_KEY]: true }), true);
+  for (const value of [false, 'true', 1, {}, null]) {
+    assert.equal(wantsPreload({ [PRELOAD_KEY]: value }), false, JSON.stringify(value));
+  }
+});
+
+test('画像を読み込ませる設定は、保存して読み戻せる。ボタンの選択とは別の場所に置く', () => {
+  assert.notEqual(PRELOAD_KEY, BUTTON_KEY);
+  for (const on of [true, false]) {
+    const stored = JSON.parse(JSON.stringify(storedPreload(on)));
+    assert.deepEqual(Array.from(Object.keys(stored)), [PRELOAD_KEY]);
+    assert.equal(wantsPreload(stored), on);
+  }
+});
+
+test('画像を読み込ませてから撮るコマンドは、ページ全体をクリップボードへ撮る', () => {
+  assert.equal(PRELOAD_COMMAND in COMMAND_ACTIONS, false, 'ふつうのコマンドとは別に扱う');
+  const action = actionById(PRELOAD_COMMAND_ACTION);
+  assert.equal(action.area, 'full');
+  assert.equal(action.output, 'clipboard');
+});
 
 test('ボタンは、最初はページ全体をクリップボードへ撮る', () => {
   assert.equal(DEFAULT_ACTION.area, 'full');
