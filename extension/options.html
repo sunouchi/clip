@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Clip options</title>
+<title>Clip の設定</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -61,24 +61,24 @@
   }
 </style>
 
-<h1>Clip options</h1>
+<h1>Clip の設定</h1>
 
-<h2 id="button-heading">When you click the toolbar button</h2>
+<h2 id="button-heading">ツールバーのボタンを押したとき</h2>
 <fieldset id="button" aria-labelledby="button-heading"></fieldset>
 <p id="saved" role="status"></p>
-<p class="note">Every way is also in the menu you get by right-clicking the toolbar button. Files go to the downloads folder, named after the page and the time.</p>
+<p class="note">どの撮り方も、ツールバーのボタンを右クリックしたメニューから選べます。ファイルはダウンロードフォルダに入り、名前はページのタイトルと日時になります。</p>
 
-<h2>Images that load late</h2>
-<label><input type="checkbox" id="preload"> Before capturing the full page, scroll to the end to load all images</label>
+<h2>遅れて読み込まれる画像</h2>
+<label><input type="checkbox" id="preload"> ページ全体を撮る前に、下まで流して画像を全部読み込む</label>
 <p id="preload-saved" role="status"></p>
-<p class="note">Slower, but fewer blank images on pages that load images only when you scroll near them. To do this only sometimes, leave it off and set a key for “Load all images first, then capture the full page to the clipboard” below.</p>
+<p class="note">近くまでスクロールしないと画像が出ないページで、画像が空白になるのを減らせます。そのぶん、撮るのに時間がかかります。ときどきだけ使うなら、ここは外したままにして、下の「画像を全部読み込んでから、ページ全体を撮ってコピー」にキーを決めてください。</p>
 
-<h2>Shortcuts</h2>
+<h2>ショートカットキー</h2>
 <table>
   <tbody id="shortcuts"></tbody>
 </table>
-<p class="note">Chrome keeps the shortcuts of all extensions in one place. Change them there.</p>
-<p><button type="button" id="change-shortcuts">Change shortcuts…</button></p>
+<p class="note">ショートカットキーは、ブラウザがすべての拡張機能の分をまとめて持っています。変えるときは、下のボタンからその画面を開きます。</p>
+<p><button type="button" id="change-shortcuts">ショートカットキーを変える</button></p>
 
 <script src="actions.js"></script>
 <script src="options.js"></script>

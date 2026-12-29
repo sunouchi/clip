@@ -38,7 +38,7 @@
     restore(); // 前の撮影が途中で切れていたときのため
     await clearToast();
     if (window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.01) {
-      throw new Error('The page is pinch-zoomed. Zoom back out and try again.');
+      throw new Error('ページが指で拡大されています。元の大きさに戻してから、もう一度撮ってください。');
     }
 
     session = {
@@ -236,8 +236,8 @@
   }
 
   function throwIfCanceled() {
-    if (!session) throw new Error('The capture was interrupted.');
-    if (session.canceled) throw new Error('Canceled.');
+    if (!session) throw new Error('撮影が途中で切れました。');
+    if (session.canceled) throw new Error('撮るのをやめました。');
   }
 
   // ------------------------------------------------ ヘッダー、バー、背景幕
@@ -387,6 +387,7 @@
     const host = document.createElement('div');
     host.setAttribute(TOAST_ATTRIBUTE, '');
     host.setAttribute('role', 'status');
+    host.lang = 'ja'; // ページの言語に合わせた漢字の形にならないようにする
     host.popover = 'manual'; // 最前面の層。ダイアログなどすべての上に出る
     css(host, {
       all: 'initial', display: 'block', position: 'fixed', inset: '0', width: '100vw', height: '100vh',

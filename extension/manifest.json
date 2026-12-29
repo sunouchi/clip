@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Clip",
-  "description": "Capture the entire page and copy it to the clipboard with one press, or save it as PNG or JPEG. Nothing leaves your browser.",
-  "version": "0.3.0",
+  "description": "ページ全体を撮って、ボタン一つでクリップボードにコピーします。PNG・JPEG での保存もできます。画像がブラウザの外へ送られることはありません。",
+  "version": "0.3.1",
   "minimum_chrome_version": "157",
   "permissions": ["activeTab", "scripting", "clipboardWrite", "contextMenus", "tabCapture", "offscreen", "storage"],
   "icons": {
@@ -19,7 +19,7 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "Clip: capture the full page to the clipboard",
+    "default_title": "Clip: ページ全体を撮ってコピー",
     "default_icon": {
       "16": "icons/16.png",
       "32": "icons/32.png"
@@ -31,32 +31,32 @@
         "default": "Ctrl+Shift+1",
         "mac": "Command+Shift+1"
       },
-      "description": "Capture as the toolbar button does (the full page to the clipboard, unless changed in the options)"
+      "description": "ツールバーのボタンと同じ撮り方（最初は、ページ全体を撮ってコピー）"
     },
     "capture-visible": {
       "suggested_key": {
         "default": "Ctrl+Shift+2",
         "mac": "Command+Shift+2"
       },
-      "description": "Capture the visible area to the clipboard"
+      "description": "見えている部分を撮ってコピー"
     },
     "capture-full": {
-      "description": "Capture the full page to the clipboard"
+      "description": "ページ全体を撮ってコピー"
     },
     "capture-full-preloaded": {
-      "description": "Load all images first, then capture the full page to the clipboard"
+      "description": "画像を全部読み込んでから、ページ全体を撮ってコピー"
     },
     "save-full-png": {
-      "description": "Save the full page as PNG"
+      "description": "ページ全体を PNG で保存"
     },
     "save-full-jpeg": {
-      "description": "Save the full page as JPEG"
+      "description": "ページ全体を JPEG で保存"
     },
     "save-visible-png": {
-      "description": "Save the visible area as PNG"
+      "description": "見えている部分を PNG で保存"
     },
     "save-visible-jpeg": {
-      "description": "Save the visible area as JPEG"
+      "description": "見えている部分を JPEG で保存"
     }
   }
 }

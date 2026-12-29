@@ -31,8 +31,8 @@ const JPEG_QUALITY = 0.92;
 /** 画像をページへ渡すときの 1 回の大きさ。メッセージ 1 通で運べる量に収めるため。 */
 const FILE_PART_BYTES = 4 * 1024 * 1024;
 
-const CANNOT_SCROLL = 'Chrome does not let extensions scroll this page. Try capturing the visible area.';
-const CANNOT_SAVE = 'Chrome does not let extensions save files from this page. Copy it to the clipboard instead.';
+const CANNOT_SCROLL = 'このページは、拡張機能からスクロールできません。「見えている部分を撮ってコピー」なら撮れることがあります。';
+const CANNOT_SAVE = 'このページからは、拡張機能でファイルに保存できません。コピーのほうを使ってください。';
 
 /** Chrome の canvas の大きさの上限。つなぎ合わせた画像の上限でもある。 */
 const MAX_IMAGE_SIDE = 65535;
@@ -89,10 +89,10 @@ chrome.runtime.onInstalled.addListener(() => {
       }
     }
     // Chrome がここに出すのは最大 6 項目まで。保存はサブメニューにして余地を残す。
-    for (const [area, what] of [['full', 'the full page'], ['visible', 'the visible area']]) {
+    for (const [area, what] of [['full', 'ページ全体'], ['visible', '見えている部分']]) {
       const saves = ACTIONS.filter((one) => one.area === area && one.output !== 'clipboard');
       const parentId = `save-${area}`;
-      chrome.contextMenus.create({ id: parentId, title: `Save ${what} as`, contexts: ['action'] });
+      chrome.contextMenus.create({ id: parentId, title: `${what}を保存`, contexts: ['action'] });
       for (const action of saves) {
         chrome.contextMenus.create({ id: action.id, parentId, title: action.output.toUpperCase(), contexts: ['action'] });
       }
@@ -339,8 +339,8 @@ async function pngSize(png) {
  */
 async function requireActive(tab) {
   const now = await chrome.tabs.get(tab.id).catch(() => null);
-  if (!now) throw new Error('The tab was closed.');
-  if (!now.active || now.windowId !== tab.windowId) throw new Error('You switched to another tab.');
+  if (!now) throw new Error('タブが閉じられました。');
+  if (!now.active || now.windowId !== tab.windowId) throw new Error('撮っている間に、別のタブに移りました。');
 }
 
 /** この幅の画像が、どこまで高くできるか。 */
@@ -351,7 +351,7 @@ function maxImageHeight(width) {
 function checkImageSize(width, height) {
   if (height > maxImageHeight(width)) {
     const pixels = Math.round(height).toLocaleString('en-US');
-    throw new Error(`The page is too long to fit in one image (${pixels} px tall).`);
+    throw new Error(`ページが長すぎて、1 枚の画像に収まりません（高さ ${pixels} px）。`);
   }
 }
 
@@ -394,7 +394,7 @@ class Video {
     await chrome.offscreen.createDocument({
       url: 'video.html',
       reasons: ['USER_MEDIA'],
-      justification: 'Film the tab while it is scrolled, to capture long pages quickly.',
+      justification: '長いページを速く撮るため、スクロールする間のタブを映します。',
     });
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: this.#tab.id });
     await this.#send('start', { streamId, width, height });
@@ -593,7 +593,7 @@ async function callPage(tab, name, ...args) {
     args: [name, args],
   });
   // 注入したコードの例外は Chrome が握りつぶすので、page.js が返してくる。
-  if (!result) throw new Error('The page went away.');
+  if (!result) throw new Error('ページが別のページに移ったか、閉じられました。');
   if (result.error) throw new Error(result.error);
   return result.value;
 }
@@ -607,22 +607,30 @@ function showProgress(tab, fraction) {
   chrome.action.setBadgeText({ tabId: tab.id, text: `${percent}%` }).catch(() => {});
 }
 
+/**
+ * 失敗の理由を、利用者が読める文にする。Clip が用意した理由は日本語なので、
+ * そのまま出す。ブラウザが返した英語のエラーには、日本語の説明を付ける。
+ */
+function readableReason(reason) {
+  return /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(reason) ? reason : `思わぬエラーが起きました（${reason}）`;
+}
+
 /** 撮影の結果を知らせる。ページの中の知らせと、ボタンのバッジと吹き出しで伝える。 */
 async function report(tab, outcome) {
   const tabId = tab.id;
   const size = `${outcome.width} × ${outcome.height} px`;
-  const what = outcome.mode === 'visible' ? 'Visible area' : 'Full page';
+  const what = outcome.mode === 'visible' ? '見えている部分' : 'ページ全体';
   const format = outcome.type === 'image/jpeg' ? 'JPEG' : 'PNG';
-  const done = outcome.file ? `Saved as ${format}` : 'Copied to the clipboard';
-  const partly = outcome.file ? 'Saved, but not the whole page' : 'Copied, but not the whole page';
+  const done = outcome.file ? `${format} で保存しました` : 'コピーしました';
+  const partly = outcome.file ? '途中までを保存しました' : '途中までをコピーしました';
   const toast = outcome.ok
     ? {
         ok: true,
         title: outcome.complete ? done : partly,
-        detail: outcome.complete ? `${what}, ${size}` : `The rest could not be scrolled to. ${size}`,
+        detail: outcome.complete ? `${what}、${size}` : `続きは、スクロールできずに撮れませんでした。${size}`,
         thumbnail: outcome.thumbnail,
       }
-    : { ok: false, title: 'Could not capture this page', detail: outcome.reason };
+    : { ok: false, title: '撮れませんでした', detail: readableReason(outcome.reason) };
 
   // スクリプトを動かせないページには知らせを出さない。バッジだけになる。
   const toasted = callPage(tab, 'showToast', toast).catch(() => {});
@@ -630,7 +638,7 @@ async function report(tab, outcome) {
     await chrome.action.setBadgeBackgroundColor({ tabId, color: outcome.ok ? '#1a7f37' : '#cf222e' });
     await chrome.action.setBadgeTextColor({ tabId, color: '#ffffff' });
     await chrome.action.setBadgeText({ tabId, text: outcome.ok ? '✓' : '!' });
-    await chrome.action.setTitle({ tabId, title: `Clip: ${toast.title}. ${toast.detail}` });
+    await chrome.action.setTitle({ tabId, title: `Clip: ${toast.title}。${toast.detail}` });
   } catch {
     return; // 撮っている間にタブが閉じられた。
   }

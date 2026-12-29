@@ -500,7 +500,7 @@ describe(`正確な撮影 (device scale ${DEVICE_SCALE})`, () => {
     const page = await openPage(`${ORIGIN}/?sections=${sections}`);
     const result = await capture(page);
     assert.equal(result.ok, false);
-    assert.match(result.reason, /too long to fit in one image/);
+    assert.match(result.reason, /1 枚の画像に収まりません/);
     await page.close();
   });
 });
@@ -613,7 +613,7 @@ describe(`動画からの取り込み (device scale ${DEVICE_SCALE})`, () => {
     await page.waitForTimeout(1500);
     await page.keyboard.press('Escape');
     const result = await outcome();
-    assert.match(result.reason, /Canceled/);
+    assert.match(result.reason, /撮るのをやめました/);
     await assertNothingLeftBehind(page);
     await page.close();
   });
@@ -721,7 +721,7 @@ describe('逆らってくるページ', () => {
     const result = await capture(page);
     assert.equal(result.ok, true, result.reason);
     assert.equal(result.complete, false);
-    assert.match(result.tooltip, /not the whole page/);
+    assert.match(result.tooltip, /途中までをコピーしました/);
     await page.close();
   });
 
@@ -732,7 +732,7 @@ describe('逆らってくるページ', () => {
     await page.keyboard.press('Escape');
     const result = await outcome();
     assert.equal(result.ok, false);
-    assert.match(result.reason, /Canceled/);
+    assert.match(result.reason, /撮るのをやめました/);
     assert.equal(await page.evaluate(() => Math.round(scrollY)), 700);
     await page.close();
   });
@@ -745,7 +745,7 @@ describe('逆らってくるページ', () => {
     await other.bringToFront();
     const result = await outcome();
     assert.equal(result.ok, false);
-    assert.match(result.reason, /switched to another tab/);
+    assert.match(result.reason, /別のタブに移りました/);
     await page.close();
     await other.close();
   });
@@ -771,7 +771,7 @@ describe('見えている範囲', () => {
     const full = await capture(page);
     assert.equal(full.ok, false);
     assert.equal(full.badge, '!');
-    assert.match(full.tooltip, /Try capturing the visible area/);
+    assert.match(full.tooltip, /「見えている部分を撮ってコピー」なら撮れる/);
     const visible = await captureVisible();
     assert.equal(visible.ok, true, visible.reason);
     await page.close();
@@ -790,7 +790,7 @@ describe('ファイルへの保存', () => {
     assert.equal(result.ok, true, result.reason);
     assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.png$`));
     assert.equal(result.file, name);
-    assert.match(result.tooltip, /^Clip: Saved as PNG\. Full page, \d+ × \d+ px$/);
+    assert.match(result.tooltip, /^Clip: PNG で保存しました。ページ全体、\d+ × \d+ px$/);
     assert.ok(startsWith(bytes, PNG_SIGNATURE), 'ファイルは PNG');
 
     const image = await inspectImageFile(page, expected, bytes);
@@ -810,7 +810,7 @@ describe('ファイルへの保存', () => {
     const { result, name, bytes } = await save(page, 'save-full-jpeg');
     assert.equal(result.ok, true, result.reason);
     assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.jpg$`));
-    assert.match(result.tooltip, /^Clip: Saved as JPEG\. Full page, \d+ × \d+ px$/);
+    assert.match(result.tooltip, /^Clip: JPEG で保存しました。ページ全体、\d+ × \d+ px$/);
     assert.ok(startsWith(bytes, JPEG_SIGNATURE), 'ファイルは JPEG');
 
     const image = await inspectImageFile(page, expected, bytes);
@@ -831,7 +831,7 @@ describe('ファイルへの保存', () => {
     const { result, name, bytes } = await save(page, 'save-visible-jpeg');
     assert.equal(result.ok, true, result.reason);
     assert.match(name, new RegExp(`^Clip test page \\(3 sections\\) ${STAMP}\\.jpg$`));
-    assert.match(result.tooltip, /^Clip: Saved as JPEG\. Visible area, \d+ × \d+ px$/);
+    assert.match(result.tooltip, /^Clip: JPEG で保存しました。見えている部分、\d+ × \d+ px$/);
     assert.ok(startsWith(bytes, JPEG_SIGNATURE), 'ファイルは JPEG');
 
     const image = await inspectImageFile(page, expected, bytes);
@@ -849,7 +849,7 @@ describe('ファイルへの保存', () => {
     const { result } = await save(page, 'save-visible-png');
     assert.equal(result.ok, false);
     assert.equal(result.badge, '!');
-    assert.match(result.reason, /does not let extensions save files from this page/);
+    assert.match(result.reason, /ファイルに保存できません/);
     await page.close();
   });
 
@@ -909,14 +909,14 @@ describe('設定', () => {
     assert.equal(result.ok, true, result.reason);
     assert.equal(result.mode, 'full');
     assert.equal(result.file, null);
-    await waitUntil(async () => (await buttonTooltip()) === 'Clip: capture the full page to the clipboard');
+    await waitUntil(async () => (await buttonTooltip()) === 'Clip: ページ全体を撮ってコピー');
     await page.close();
   });
 
   test('ツールバーのボタンは選んだ撮り方で撮り、ツールチップもそう言う', TIMEOUT, async () => {
     await chooseForButton('visible', 'clipboard');
     try {
-      await waitUntil(async () => (await buttonTooltip()) === 'Clip: capture the visible area to the clipboard');
+      await waitUntil(async () => (await buttonTooltip()) === 'Clip: 見えている部分を撮ってコピー');
       const page = await openPage(`${ORIGIN}/?sections=3`, { scrollY: 900 });
       const result = await capture(page);
       assert.equal(result.ok, true, result.reason);
@@ -934,7 +934,7 @@ describe('設定', () => {
   test('ツールバーのボタンは、ファイルに保存する撮り方も選べる', TIMEOUT, async () => {
     await chooseForButton('full', 'jpeg');
     try {
-      await waitUntil(async () => (await buttonTooltip()) === 'Clip: save the full page as JPEG');
+      await waitUntil(async () => (await buttonTooltip()) === 'Clip: ページ全体を JPEG で保存');
       const page = await openPage(`${ORIGIN}/?sections=3`);
       const download = page.waitForEvent('download', { timeout: 80_000 });
       download.catch(() => {});
@@ -1028,7 +1028,7 @@ describe('設定', () => {
       (await chrome.storage.local.get('button')).button?.output === 'png'));
     assert.deepEqual(await worker.evaluate(async () => (await chrome.storage.local.get('button')).button),
       { area: 'full', output: 'png' });
-    await waitUntil(async () => (await page.locator('#saved').textContent()) === 'Saved.');
+    await waitUntil(async () => (await page.locator('#saved').textContent()) === '保存しました');
 
     // 開き直すと、選んだものが出る。
     await page.reload();
@@ -1039,9 +1039,9 @@ describe('設定', () => {
     const keys = process.platform === 'darwin' ? ['⇧⌘1', '⇧⌘2'] : ['Ctrl+Shift+1', 'Ctrl+Shift+2'];
     assert.equal(await page.locator('[data-command="_execute_action"] kbd').textContent(), keys[0]);
     assert.equal(await page.locator('[data-command="capture-visible"] kbd').textContent(), keys[1]);
-    assert.equal(await page.locator('[data-command="capture-full"] td').textContent(), 'Not set');
-    assert.equal(await page.locator('[data-command="save-full-jpeg"] td').textContent(), 'Not set');
-    assert.equal(await page.locator('[data-command="capture-full-preloaded"] td').textContent(), 'Not set');
+    assert.equal(await page.locator('[data-command="capture-full"] td').textContent(), '未設定');
+    assert.equal(await page.locator('[data-command="save-full-jpeg"] td').textContent(), '未設定');
+    assert.equal(await page.locator('[data-command="capture-full-preloaded"] td').textContent(), '未設定');
 
     await page.locator('#change-shortcuts').click();
     await waitUntil(() => context.pages().some((other) => other.url() === 'chrome://extensions/shortcuts'));
@@ -1061,7 +1061,7 @@ describe('設定', () => {
 
     await box.check();
     await waitUntil(() => worker.evaluate(async () => (await chrome.storage.local.get('preload')).preload === true));
-    await waitUntil(async () => (await page.locator('#preload-saved').textContent()) === 'Saved.');
+    await waitUntil(async () => (await page.locator('#preload-saved').textContent()) === '保存しました');
 
     // 開き直すと、選んだものが出る。
     await page.reload();
@@ -1256,7 +1256,7 @@ describe('利用者への知らせ', () => {
     const page = await openPage(`${ORIGIN}/?sections=3`);
     const result = await capture(page);
     assert.equal(result.badge, '✓');
-    assert.match(result.tooltip, /^Clip: Copied to the clipboard\. Full page, \d+ × \d+ px$/);
+    assert.match(result.tooltip, /^Clip: コピーしました。ページ全体、\d+ × \d+ px$/);
     assert.equal(await page.locator(TOAST).count(), 1);
     await page.waitForTimeout(3500);
     assert.equal(await page.locator(TOAST).count(), 0);
@@ -1267,7 +1267,7 @@ describe('利用者への知らせ', () => {
     const page = await openPage(`${ORIGIN}/?sections=${Math.ceil(70_000 / DEVICE_SCALE / 800)}`);
     const result = await capture(page);
     assert.equal(result.badge, '!');
-    assert.match(result.tooltip, /^Clip: Could not capture this page\. /);
+    assert.match(result.tooltip, /^Clip: 撮れませんでした。ページが長すぎて/);
     assert.equal(await page.locator(TOAST).count(), 1);
     await page.close();
   });
