@@ -95,7 +95,7 @@ test('コマンドは、どれも一覧にある撮り方を指す', () => {
 });
 
 test('ツールチップは、ボタンがすることを言う', () => {
-  assert.equal(buttonTitle(DEFAULT_ACTION), 'Clip: capture the full page to the clipboard');
-  assert.equal(buttonTitle(actionById('visible-clipboard')), 'Clip: capture the visible area to the clipboard');
-  assert.equal(buttonTitle(actionById('full-jpeg')), 'Clip: save the full page as JPEG');
+  assert.equal(buttonTitle(DEFAULT_ACTION), 'Clip: ページ全体を撮ってコピー');
+  assert.equal(buttonTitle(actionById('visible-clipboard')), 'Clip: 見えている部分を撮ってコピー');
+  assert.equal(buttonTitle(actionById('full-jpeg')), 'Clip: ページ全体を JPEG で保存');
 });

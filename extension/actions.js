@@ -9,12 +9,12 @@
  * 設定は chrome.storage.local に置く。同期はしない。
  */
 const ACTIONS = [
-  { id: 'full-clipboard', area: 'full', output: 'clipboard', title: 'Capture the full page to the clipboard' },
-  { id: 'visible-clipboard', area: 'visible', output: 'clipboard', title: 'Capture the visible area to the clipboard' },
-  { id: 'full-png', area: 'full', output: 'png', title: 'Save the full page as PNG' },
-  { id: 'full-jpeg', area: 'full', output: 'jpeg', title: 'Save the full page as JPEG' },
-  { id: 'visible-png', area: 'visible', output: 'png', title: 'Save the visible area as PNG' },
-  { id: 'visible-jpeg', area: 'visible', output: 'jpeg', title: 'Save the visible area as JPEG' },
+  { id: 'full-clipboard', area: 'full', output: 'clipboard', title: 'ページ全体を撮ってコピー' },
+  { id: 'visible-clipboard', area: 'visible', output: 'clipboard', title: '見えている部分を撮ってコピー' },
+  { id: 'full-png', area: 'full', output: 'png', title: 'ページ全体を PNG で保存' },
+  { id: 'full-jpeg', area: 'full', output: 'jpeg', title: 'ページ全体を JPEG で保存' },
+  { id: 'visible-png', area: 'visible', output: 'png', title: '見えている部分を PNG で保存' },
+  { id: 'visible-jpeg', area: 'visible', output: 'jpeg', title: '見えている部分を JPEG で保存' },
 ];
 
 /** 利用者が選ぶまで、ツールバーのボタンがすること。 */
@@ -85,7 +85,7 @@ function storedButton(action) {
 
 /** ボタンがこの撮り方をするときの、ボタンのツールチップ。 */
 function buttonTitle(action) {
-  return `Clip: ${action.title.charAt(0).toLowerCase()}${action.title.slice(1)}`;
+  return `Clip: ${action.title}`;
 }
 
 Object.assign(globalThis, {

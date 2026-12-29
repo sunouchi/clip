@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Clip",
-  "description": "Capture the entire page and copy it to the clipboard with one press, or save it as PNG or JPEG. Nothing leaves your browser.",
-  "version": "0.3.0",
+  "description": "ページ全体を撮って、ボタン一つでクリップボードにコピーします。PNG・JPEG での保存もできます。画像がブラウザの外へ送られることはありません。",
+  "version": "0.3.1",
   "minimum_chrome_version": "157",
   "permissions": ["activeTab", "scripting", "clipboardWrite", "contextMenus", "tabCapture", "offscreen", "storage"],
   "icons": {
@@ -19,7 +19,7 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "Clip: capture the full page to the clipboard",
+    "default_title": "Clip: ページ全体を撮ってコピー",
     "default_icon": {
       "16": "icons/16.png",
       "32": "icons/32.png"

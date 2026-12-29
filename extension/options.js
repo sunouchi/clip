@@ -34,9 +34,9 @@ choices.addEventListener('change', async ({ target }) => {
   if (!action) return;
   try {
     await chrome.storage.local.set(storedButton(action));
-    saved.textContent = 'Saved.';
+    saved.textContent = '保存しました';
   } catch (error) {
-    saved.textContent = `Could not save: ${error.message}`;
+    saved.textContent = `保存できませんでした（${error.message}）`;
   }
 });
 
@@ -47,9 +47,9 @@ async function showPreload() {
 preload.addEventListener('change', async () => {
   try {
     await chrome.storage.local.set(storedPreload(preload.checked));
-    preloadSaved.textContent = 'Saved.';
+    preloadSaved.textContent = '保存しました';
   } catch (error) {
-    preloadSaved.textContent = `Could not save: ${error.message}`;
+    preloadSaved.textContent = `保存できませんでした（${error.message}）`;
   }
 });
 
@@ -59,14 +59,14 @@ async function showShortcuts() {
     const row = document.createElement('tr');
     const what = document.createElement('th');
     what.scope = 'row';
-    what.textContent = name === '_execute_action' ? 'Capture as the toolbar button does' : description;
+    what.textContent = name === '_execute_action' ? 'ツールバーのボタンと同じ撮り方' : description;
     const keys = document.createElement('td');
     if (shortcut) {
       const kbd = document.createElement('kbd');
       kbd.textContent = shortcut;
       keys.append(kbd);
     } else {
-      keys.textContent = 'Not set';
+      keys.textContent = '未設定';
       keys.className = 'note';
     }
     row.dataset.command = name;
